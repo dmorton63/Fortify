@@ -83,6 +83,13 @@ struct input_message {
     uint64_t sequence;
 };
 
+// Independent IRQ12 queue: keep the keyboard/runtime message ABI unchanged.
+struct mouse_message {
+    int16_t delta_x;
+    int16_t delta_y; // Screen coordinates: positive is down.
+    uint8_t buttons; // Bit 0 left, bit 1 right, bit 2 middle.
+};
+
 struct surface_info {
     uint64_t id;
     surface_type type;
@@ -148,6 +155,12 @@ uint64_t usb_queue_depth_for_cpu(uint64_t cpu_index);
 uint64_t usb_queue_high_water_for_cpu(uint64_t cpu_index);
 uint64_t usb_queue_high_water_total(void);
 bool input_init(void);
+bool input_mouse_init(void);
+void input_on_mouse_irq(void);
+bool input_read_mouse_message(mouse_message *out_message);
+void input_dispatch_mouse_events(void);
+bool input_mouse_available(void);
+uint64_t input_mouse_drop_total(void);
 void input_on_keyboard_irq(void);
 bool input_read_char(char *out_char);
 bool input_read_message(input_message *out_message);
@@ -291,6 +304,7 @@ uint64_t compositor_surface_count(void);
 bool compositor_surface_get(uint64_t index, surface_info *out_info);
 bool compositor_focus_surface_id(uint64_t surface_id);
 bool compositor_focus_shell_region(surface_shell_region region);
+bool compositor_route_pointer(int32_t delta_x, int32_t delta_y, uint8_t buttons);
 bool networking_init(void);
 bool webaccess_init(void);
 bool webaccess_head_request_submit(const char *target, uint64_t max_bytes, uint64_t *out_request_id);

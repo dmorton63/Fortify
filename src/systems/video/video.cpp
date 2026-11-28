@@ -54,16 +54,25 @@ char g_command_center_status[64] = "idle";
 constexpr uint64_t kCommandCenterHistoryMaxLines = 192;
 constexpr uint64_t kCommandCenterHistoryLineChars = 96;
 char g_command_center_history[kCommandCenterHistoryMaxLines][kCommandCenterHistoryLineChars] = {};
+// A full storage segment may continue the same logical line in the next slot.
+bool g_command_center_history_line_end[kCommandCenterHistoryMaxLines] = {};
 char g_command_center_line_accum[kCommandCenterHistoryLineChars] = {};
 uint64_t g_command_center_history_head = 0;
 uint64_t g_command_center_history_count = 0;
 uint64_t g_command_center_line_accum_len = 0;
 uint64_t g_command_center_scroll_lines = 0;
+uint64_t g_command_center_wrap_columns = 80;
+uint64_t g_command_center_visible_rows = 1;
+constexpr uint64_t kTerminalMaxColumns = 255;
 char g_submitted_command[64] = {};
 bool g_submitted_command_ready = false;
 uint64_t g_input_surface_id = 0;
 uint64_t g_command_center_surface_id = 0;
 uint64_t g_focused_surface_id = 0;
+int32_t g_pointer_x = 0;
+int32_t g_pointer_y = 0;
+uint8_t g_pointer_buttons = 0;
+bool g_pointer_visible = false;
 
 [[maybe_unused]] constexpr uint64_t kStyleSolid = 0;
 [[maybe_unused]] constexpr uint64_t kStyleWire = 1;
@@ -362,7 +371,7 @@ void command_center_follow_tail(void) {
     g_command_center_scroll_lines = 0;
 }
 
-void command_center_push_line(const char *line) {
+void command_center_push_line(const char *line, bool line_end = true) {
     if (line == 0) {
         return;
     }
@@ -372,43 +381,122 @@ void command_center_push_line(const char *line) {
                          "")) {
         return;
     }
+    g_command_center_history_line_end[g_command_center_history_head] = line_end;
     g_command_center_history_head = (g_command_center_history_head + 1) % kCommandCenterHistoryMaxLines;
     if (g_command_center_history_count < kCommandCenterHistoryMaxLines) {
         g_command_center_history_count++;
     }
 }
 
+using terminal_row_visitor = void (*)(uint64_t row, const char *text, void *context);
+
+// Reflow bounded history at the current column count, independent of how
+// incoming output was chunked by its callers or stored in ring segments.
+uint64_t command_center_visit_wrapped_rows(uint64_t columns,
+                                          terminal_row_visitor visitor = 0,
+                                          void *context = 0) {
+    if (columns == 0) return 0;
+    if (columns > kTerminalMaxColumns) columns = kTerminalMaxColumns;
+    char row[kTerminalMaxColumns + 1];
+    uint64_t used = 0;
+    uint64_t row_index = 0;
+    bool line_has_chars = false;
+    const uint64_t oldest = (g_command_center_history_head + kCommandCenterHistoryMaxLines -
+                             g_command_center_history_count) % kCommandCenterHistoryMaxLines;
+    const uint64_t segments = g_command_center_history_count +
+                             (g_command_center_line_accum_len != 0 ? 1 : 0);
+    for (uint64_t segment = 0; segment < segments; segment++) {
+        const bool stored = segment < g_command_center_history_count;
+        const uint64_t slot = (oldest + segment) % kCommandCenterHistoryMaxLines;
+        const char *text = stored ? g_command_center_history[slot] : g_command_center_line_accum;
+        for (uint64_t i = 0; text[i] != '\0'; i++) {
+            row[used++] = text[i];
+            line_has_chars = true;
+            if (used == columns) {
+                row[used] = '\0';
+                if (visitor != 0) visitor(row_index, row, context);
+                row_index++;
+                used = 0;
+            }
+        }
+        if (stored && g_command_center_history_line_end[slot]) {
+            // Exactly full lines must not acquire a spurious blank row.
+            if (used != 0 || !line_has_chars) {
+                row[used] = '\0';
+                if (visitor != 0) visitor(row_index, row, context);
+                row_index++;
+            }
+            used = 0;
+            line_has_chars = false;
+        }
+    }
+    if (used != 0) {
+        row[used] = '\0';
+        if (visitor != 0) visitor(row_index, row, context);
+        row_index++;
+    }
+    return row_index;
+}
+
+uint64_t command_center_max_scroll(void) {
+    const uint64_t total = command_center_visit_wrapped_rows(g_command_center_wrap_columns);
+    return total > g_command_center_visible_rows ? total - g_command_center_visible_rows : 0;
+}
+
+uint64_t command_center_current_line_length(void) {
+    uint64_t length = g_command_center_line_accum_len;
+    for (uint64_t n = 0; n < g_command_center_history_count; n++) {
+        const uint64_t slot = (g_command_center_history_head + kCommandCenterHistoryMaxLines - 1 - n) %
+                              kCommandCenterHistoryMaxLines;
+        if (g_command_center_history_line_end[slot]) break;
+        for (uint64_t i = 0; g_command_center_history[slot][i] != '\0'; i++) length++;
+    }
+    return length;
+}
+
 void command_center_append_output_chunk(const char *text) {
     if (text == 0) {
         return;
     }
-    uint64_t added_lines = 0;
+    const uint64_t current_length = command_center_current_line_length();
+    uint64_t tail_column = current_length % g_command_center_wrap_columns;
+    bool line_has_chars = current_length != 0;
+    uint64_t added_rows = 0;
     for (uint64_t i = 0; text[i] != '\0'; i++) {
         const char ch = text[i];
         if (ch == '\r') {
             continue;
         }
         if (ch == '\n') {
+            if (!line_has_chars) added_rows++;
             g_command_center_line_accum[g_command_center_line_accum_len] = '\0';
             command_center_push_line(g_command_center_line_accum_len == 0 ? "" : g_command_center_line_accum);
             g_command_center_line_accum_len = 0;
             g_command_center_line_accum[0] = '\0';
-            added_lines++;
+            tail_column = 0;
+            line_has_chars = false;
             continue;
         }
         if (ch < 0x20 || ch > 0x7e) {
             continue;
         }
-        if (g_command_center_line_accum_len + 1 < sizeof(g_command_center_line_accum)) {
-            g_command_center_line_accum[g_command_center_line_accum_len++] = ch;
-            g_command_center_line_accum[g_command_center_line_accum_len] = '\0';
+        if (tail_column == 0) added_rows++;
+        tail_column = (tail_column + 1) % g_command_center_wrap_columns;
+        line_has_chars = true;
+        if (g_command_center_line_accum_len + 1 >= sizeof(g_command_center_line_accum)) {
+            command_center_push_line(g_command_center_line_accum, false);
+            g_command_center_line_accum_len = 0;
         }
+        g_command_center_line_accum[g_command_center_line_accum_len++] = ch;
+        g_command_center_line_accum[g_command_center_line_accum_len] = '\0';
     }
-    if (g_command_center_scroll_lines == 0 || added_lines == 0) {
+    if (g_command_center_scroll_lines == 0 || added_rows == 0) {
         return;
     }
-    g_command_center_scroll_lines += added_lines;
-    const uint64_t max_scroll = g_command_center_history_count > 0 ? (g_command_center_history_count - 1) : 0;
+    const uint64_t previous_scroll = g_command_center_scroll_lines;
+    g_command_center_scroll_lines += added_rows;
+    const uint64_t max_scroll = command_center_max_scroll();
+    if (g_command_center_scroll_lines < previous_scroll) g_command_center_scroll_lines = max_scroll;
     if (g_command_center_scroll_lines > max_scroll) {
         g_command_center_scroll_lines = max_scroll;
     }
@@ -420,7 +508,7 @@ bool command_center_scroll_lines_by(int64_t delta_lines) {
     }
     if (delta_lines > 0) {
         const uint64_t delta = static_cast<uint64_t>(delta_lines);
-        const uint64_t max_scroll = g_command_center_history_count > 0 ? (g_command_center_history_count - 1) : 0;
+        const uint64_t max_scroll = command_center_max_scroll();
         uint64_t next = g_command_center_scroll_lines + delta;
         if (next > max_scroll || next < g_command_center_scroll_lines) {
             next = max_scroll;
@@ -428,7 +516,7 @@ bool command_center_scroll_lines_by(int64_t delta_lines) {
         g_command_center_scroll_lines = next;
         return true;
     }
-    const uint64_t delta = static_cast<uint64_t>(-delta_lines);
+    const uint64_t delta = static_cast<uint64_t>(-(delta_lines + 1)) + 1;
     if (delta >= g_command_center_scroll_lines) {
         g_command_center_scroll_lines = 0;
         return true;
@@ -662,7 +750,7 @@ void draw_taskbar_slot(surface_shell_region region,
 
 void draw_terminal_row(int32_t x, int32_t y, uint64_t columns,
                        const char *text, uint32_t fg, uint32_t bg, bool tail = false) {
-    char clipped[128];
+    char clipped[kTerminalMaxColumns + 1];
     uint64_t length = 0;
     while (text[length] != '\0') length++;
     if (columns >= sizeof(clipped)) columns = sizeof(clipped) - 1;
@@ -674,6 +762,24 @@ void draw_terminal_row(int32_t x, int32_t y, uint64_t columns,
     }
     clipped[n] = '\0';
     draw_text(x, y, clipped, fg, bg);
+}
+
+struct terminal_history_view {
+    uint64_t begin;
+    uint64_t end;
+    uint64_t columns;
+    int32_t x;
+    int32_t y;
+    int32_t row_height;
+    uint32_t foreground;
+    uint32_t background;
+};
+
+void draw_wrapped_history_row(uint64_t row, const char *text, void *context) {
+    terminal_history_view *view = static_cast<terminal_history_view *>(context);
+    if (row < view->begin || row >= view->end) return;
+    draw_terminal_row(view->x, view->y + static_cast<int32_t>(row - view->begin) * view->row_height,
+                      view->columns, text, view->foreground, view->background);
 }
 
 void draw_command_center_window(int32_t desktop_height) {
@@ -694,7 +800,8 @@ void draw_command_center_window(int32_t desktop_height) {
     if (h < 4 * line_height + 24) g_text_scale = 1;
     const int32_t row_height = static_cast<int32_t>(kGlyphH * g_text_scale) + 4;
     const int32_t title_height = row_height + 12;
-    const uint64_t columns = static_cast<uint64_t>(w - 24) / (kGlyphW * g_text_scale);
+    uint64_t columns = static_cast<uint64_t>(w - 24) / (kGlyphW * g_text_scale);
+    if (columns > kTerminalMaxColumns) columns = kTerminalMaxColumns;
     const uint32_t body = compose_rgb(12, 20, 32);
     const uint32_t title = compose_rgb(24, 42, 64);
     const uint32_t text = compose_rgb(220, 232, 244);
@@ -705,31 +812,42 @@ void draw_command_center_window(int32_t desktop_height) {
     fill_rect(x, y, w, title_height, title);
     draw_line(x, y, x + w - 1, y, focused ? compose_rgb(96, 182, 228) : muted);
     draw_terminal_row(x + 12, y + 7, columns, "Terminal - Command Center", text, title);
-    const int32_t input_y = y + h - row_height - 8;
+    char prompt[sizeof(g_input_surface_draft) + 2] = {'>', ' ', '\0'};
+    uint64_t prompt_length = 2;
+    if (!surface_title_equals(g_input_surface_draft, "ready")) {
+        for (uint64_t i = 0; g_input_surface_draft[i] != '\0'; i++)
+            prompt[prompt_length++] = g_input_surface_draft[i];
+    }
+    prompt[prompt_length] = '\0';
+    const uint64_t input_rows_total = (prompt_length + columns - 1) / columns;
+    const int32_t input_space = h - title_height - row_height - 16;
+    uint64_t input_capacity = input_space > row_height ?
+        static_cast<uint64_t>(input_space / row_height) : 1;
+    uint64_t input_rows = input_rows_total < input_capacity ? input_rows_total : input_capacity;
+    const uint64_t input_first_row = input_rows_total - input_rows;
+    const int32_t input_y = y + h - static_cast<int32_t>(input_rows) * row_height - 8;
     const int32_t status_y = input_y - row_height;
     const int32_t history_y = y + title_height + 8;
     const uint64_t rows = status_y > history_y ?
         static_cast<uint64_t>((status_y - history_y) / row_height) : 0;
-    const bool partial = g_command_center_line_accum_len != 0;
-    const uint64_t total = g_command_center_history_count + (partial ? 1 : 0);
-    const uint64_t scroll = g_command_center_scroll_lines < total ? g_command_center_scroll_lines : total;
+    g_command_center_wrap_columns = columns;
+    g_command_center_visible_rows = rows;
+    const uint64_t total = command_center_visit_wrapped_rows(columns);
+    const uint64_t max_scroll = total > rows ? total - rows : 0;
+    if (g_command_center_scroll_lines > max_scroll) g_command_center_scroll_lines = max_scroll;
+    const uint64_t scroll = g_command_center_scroll_lines;
     const uint64_t end = total - scroll;
     const uint64_t begin = end > rows ? end - rows : 0;
-    const uint64_t oldest = (g_command_center_history_head + kCommandCenterHistoryMaxLines -
-                             g_command_center_history_count) % kCommandCenterHistoryMaxLines;
-    for (uint64_t i = begin; i < end; i++) {
-        const char *line = i < g_command_center_history_count ?
-            g_command_center_history[(oldest + i) % kCommandCenterHistoryMaxLines] :
-            g_command_center_line_accum;
-        draw_terminal_row(x + 12, history_y + static_cast<int32_t>(i - begin) * row_height,
-                          columns, line, text, body);
-    }
+    terminal_history_view view = {begin, end, columns, x + 12, history_y, row_height, text, body};
+    command_center_visit_wrapped_rows(columns, draw_wrapped_history_row, &view);
     draw_terminal_row(x + 12, status_y, columns,
                       scroll != 0 ? "History - scroll to follow output" : g_command_center_status, muted, body);
-    draw_terminal_row(x + 12, input_y, columns, ">", compose_rgb(96, 212, 176), body);
-    if (columns > 2 && !surface_title_equals(g_input_surface_draft, "ready")) {
-        draw_terminal_row(x + 12 + static_cast<int32_t>(2 * kGlyphW * g_text_scale),
-                          input_y, columns - 2, g_input_surface_draft, text, body, true);
+    for (uint64_t row = 0; row < input_rows; row++) {
+        draw_terminal_row(x + 12, input_y + static_cast<int32_t>(row) * row_height, columns,
+                          prompt + (input_first_row + row) * columns, text, body);
+    }
+    if (input_first_row == 0) {
+        draw_terminal_row(x + 12, input_y, 1, ">", compose_rgb(96, 212, 176), body);
     }
     g_text_scale = saved_scale;
 }
@@ -778,11 +896,16 @@ void draw_compositor_surface_cards(void) {
     if (cursor + 1 < sizeof(clock_text)) clock_text[cursor++] = static_cast<char>('0' + (secs % 10));
     clock_text[cursor] = '\0';
     const surface_shell_region focused_region = focused_shell_region();
+    const compositor_surface_entry *terminal = find_surface_by_id(g_command_center_surface_id);
+    const bool hidden = terminal != 0 && terminal->info.state == surface_state::collapsed;
+    const bool terminal_focused = !hidden && (g_focused_surface_id == g_input_surface_id ||
+                                              g_focused_surface_id == g_command_center_surface_id);
 
     draw_taskbar_slot(surface_shell_region::taskbar_terminal,
                       "Terminal",
-                      "Console",
-                      focused_region == surface_shell_region::taskbar_terminal);
+                      hidden ? "Hidden" :
+                          (terminal_focused ? "Active" : "Open"),
+                      terminal_focused);
     draw_taskbar_slot(surface_shell_region::taskbar_explorer,
                       "Explorer",
                       "Files",
@@ -1088,6 +1211,23 @@ void draw_text(int32_t x, int32_t y, const char *text, uint32_t fg, uint32_t bg)
     *out_depth = depth;
 }
 
+void draw_pointer(void) {
+    if (!g_pointer_visible) return;
+    const char *shape[] = {
+        "X           ", "XX          ", "XOX         ", "XOOX        ",
+        "XOOOX       ", "XOOOOX      ", "XOOOOOX     ", "XOOOOOOX    ",
+        "XOOOOOOOX   ", "XOOOOOOOOX  ", "XOOOOOXXXXX ", "XOOXOOX     ",
+        "XOX XOOX    ", "XX  XOOX    ", "X    XOOX   ", "     XOOX   ",
+        "      XX    "
+    };
+    const uint32_t edge = compose_rgb(4, 8, 14);
+    const uint32_t fill = compose_rgb(232, 244, 255);
+    for (int32_t y = 0; y < 17; y++)
+        for (int32_t x = 0; x < 12; x++)
+            if (shape[y][x] != ' ')
+                plot(g_pointer_x + x, g_pointer_y + y, shape[y][x] == 'X' ? edge : fill);
+}
+
 void draw_panel(uint64_t tick) {
     if (g_fb == 0 || g_draw_base == 0) {
         return;
@@ -1100,6 +1240,7 @@ void draw_panel(uint64_t tick) {
     (void)tick;
     fill_rect(0, 0, width, height, compose_rgb(8, 14, 24));
     draw_compositor_surface_cards();
+    draw_pointer();
     blit_backbuffer_to_frontbuffer();
 }
 } // namespace
@@ -1159,6 +1300,10 @@ bool compositor_init(void) {
     g_input_surface_id = 0;
     g_command_center_surface_id = 0;
     g_focused_surface_id = 0;
+    g_pointer_x = g_fb != 0 ? static_cast<int32_t>(g_fb->width / 2) : 0;
+    g_pointer_y = g_fb != 0 ? static_cast<int32_t>(g_fb->height / 2) : 0;
+    g_pointer_buttons = 0;
+    g_pointer_visible = false;
     g_cube_easter_mode = false;
     g_cube_easter_pulse_until_tick = 0;
     g_submitted_command_ready = false;
@@ -1167,6 +1312,8 @@ bool compositor_init(void) {
     g_command_center_history_count = 0;
     g_command_center_line_accum_len = 0;
     g_command_center_scroll_lines = 0;
+    g_command_center_wrap_columns = 80;
+    g_command_center_visible_rows = 1;
     g_command_center_line_accum[0] = '\0';
     input_surface_set_ready();
     copy_ascii_text("boot", g_command_center_last_command, sizeof(g_command_center_last_command), "boot");
@@ -1361,6 +1508,10 @@ bool compositor_route_event(surface_event_type type, char value) {
     if (!g_compositor_ready) {
         return false;
     }
+    const compositor_surface_entry *terminal = find_surface_by_id(g_command_center_surface_id);
+    if (terminal == 0 || terminal->info.state == surface_state::collapsed ||
+        (g_focused_surface_id != g_input_surface_id &&
+         g_focused_surface_id != g_command_center_surface_id)) return false;
     uint64_t target_surface_id = g_focused_surface_id;
     if (target_surface_id == 0) {
         target_surface_id = g_input_surface_id;
@@ -1513,6 +1664,11 @@ bool compositor_focus_surface_id(uint64_t surface_id) {
     if (entry == 0) {
         return false;
     }
+    if (surface_id == g_input_surface_id || surface_id == g_command_center_surface_id) {
+        compositor_surface_entry *terminal = find_surface_by_id(g_command_center_surface_id);
+        if (terminal != 0 && terminal->info.state == surface_state::collapsed)
+            terminal->info.state = surface_state::floating;
+    }
     g_focused_surface_id = entry->info.id;
     return true;
 }
@@ -1528,8 +1684,49 @@ bool compositor_focus_shell_region(surface_shell_region region) {
         if (g_surfaces[i].info.shell_region != region) {
             continue;
         }
-        g_focused_surface_id = g_surfaces[i].info.id;
-        return true;
+        return compositor_focus_surface_id(g_surfaces[i].info.id);
     }
     return false;
+}
+
+bool compositor_route_pointer(int32_t delta_x, int32_t delta_y, uint8_t buttons) {
+    if (!g_compositor_ready || g_fb == 0) return false;
+    int64_t x = static_cast<int64_t>(g_pointer_x) + delta_x;
+    int64_t y = static_cast<int64_t>(g_pointer_y) + delta_y;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x >= static_cast<int64_t>(g_fb->width)) x = static_cast<int64_t>(g_fb->width) - 1;
+    if (y >= static_cast<int64_t>(g_fb->height)) y = static_cast<int64_t>(g_fb->height) - 1;
+    g_pointer_x = static_cast<int32_t>(x);
+    g_pointer_y = static_cast<int32_t>(y);
+    g_pointer_visible = true;
+    const bool left_pressed = (buttons & 1U) != 0 && (g_pointer_buttons & 1U) == 0;
+    g_pointer_buttons = buttons & 7U;
+    if (!left_pressed) return true;
+    const auto contains = [&](const surface_info *surface) {
+        return surface != 0 && x >= surface->x && y >= surface->y &&
+            x < static_cast<int64_t>(surface->x) + surface->width &&
+            y < static_cast<int64_t>(surface->y) + surface->height;
+    };
+    compositor_surface_entry *terminal = find_surface_by_id(g_command_center_surface_id);
+    const surface_info *button = find_surface_by_shell_region(surface_shell_region::taskbar_terminal);
+    if (contains(button) && terminal != 0) {
+        const bool focused = g_focused_surface_id == g_input_surface_id ||
+                             g_focused_surface_id == g_command_center_surface_id;
+        if (terminal->info.state != surface_state::collapsed && focused) {
+            terminal->info.state = surface_state::collapsed;
+            const surface_info *desktop = find_surface_by_shell_region(surface_shell_region::desktop_area);
+            g_focused_surface_id = desktop != 0 ? desktop->id : 0;
+        } else {
+            terminal->info.state = surface_state::floating;
+            g_focused_surface_id = g_input_surface_id;
+        }
+    } else if (terminal != 0 && terminal->info.state != surface_state::collapsed &&
+               contains(&terminal->info)) {
+        g_focused_surface_id = g_input_surface_id;
+    } else {
+        const surface_info *desktop = find_surface_by_shell_region(surface_shell_region::desktop_area);
+        g_focused_surface_id = desktop != 0 ? desktop->id : 0;
+    }
+    return true;
 }

@@ -1081,16 +1081,16 @@ void kernel_service_runtime_commands_impl(void) {
     };
     auto consume_runtime_input_message = [&](const input_message &message) {
         if (message.type == input_message_type::key_submit) {
-            compositor_route_event(surface_event_type::key_submit, '\0');
+            if (!compositor_route_event(surface_event_type::key_submit, '\0')) return;
             enqueue_submitted_command_messages();
             command_length = 0;
             return;
         }
         if (message.type == input_message_type::key_backspace) {
+            if (!compositor_route_event(surface_event_type::key_backspace, '\0')) return;
             if (command_length != 0) {
                 command_length--;
             }
-            compositor_route_event(surface_event_type::key_backspace, '\0');
             return;
         }
         char normalized = message.value;
@@ -1101,8 +1101,7 @@ void kernel_service_runtime_commands_impl(void) {
             return;
         }
         if (command_length < kMaxCommandLength) {
-            command_length++;
-            compositor_route_event(surface_event_type::key_char, normalized);
+            if (compositor_route_event(surface_event_type::key_char, normalized)) command_length++;
         }
     };
     auto decode_serial_char_to_runtime_message = [&](char ch, input_message *out_message) {
@@ -1132,6 +1131,11 @@ void kernel_service_runtime_commands_impl(void) {
             suppress_keyboard,
             g_runtime_keyboard_events_to_commands)) {
             case runtime_route_decision::dispatch_input:
+                // Serial remains a recovery/control path while the terminal
+                // is minimized; ordinary keyboard events respect window focus.
+                if (message.input_event.source == runtime_input_source::serial) {
+                    compositor_focus_shell_region(surface_shell_region::taskbar_terminal);
+                }
                 consume_runtime_input_message(message.input_event.message);
                 return;
             case runtime_route_decision::dispatch_command:
@@ -1144,6 +1148,9 @@ void kernel_service_runtime_commands_impl(void) {
     };
 
     kernel_poll_filesystem_surface_runtime_tasks();
+    // Keep pointer events independent of serial/keyboard arbitration and the
+    // runtime router's deliberate test-backlog pause.
+    input_dispatch_mouse_events();
 
     char ch = '\0';
     bool saw_serial_input = false;

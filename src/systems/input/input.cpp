@@ -232,8 +232,15 @@ bool input_init(void) {
 
 void input_on_keyboard_irq(void) {
     __atomic_fetch_add(&g_keyboard_irq_total, 1, __ATOMIC_RELAXED);
-    if ((inb(kPs2StatusPort) & 0x01U) == 0) {
+    const uint8_t status = inb(kPs2StatusPort);
+    if ((status & 0x01U) == 0) {
         __atomic_fetch_add(&g_keyboard_irq_drop_total, 1, __ATOMIC_RELAXED);
+        return;
+    }
+    // Keyboard and auxiliary devices share port 0x60. Never decode a mouse
+    // byte as a keyboard scancode, even if it is observed during IRQ1.
+    if ((status & 0x20U) != 0) {
+        input_on_mouse_irq();
         return;
     }
     const uint8_t scancode = inb(kPs2DataPort);

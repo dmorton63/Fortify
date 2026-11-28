@@ -471,6 +471,9 @@ extern "C" interrupt_frame *interrupts_dispatch(interrupt_frame *ctx, uint64_t e
         if (vector == (kIrqBase + 1)) {
             input_on_keyboard_irq();
         }
+        if (vector == (kIrqBase + 12)) {
+            input_on_mouse_irq();
+        }
         if (vector == (kIrqBase + 5)) {
             audio_on_irq();
         }
@@ -595,6 +598,11 @@ bool interrupts_init(void) {
 
     pic_remap_and_configure();
     pit_init_100hz();
+    // isr44 already covers IRQ12. The driver unmasks it only after the
+    // controller and the standard three-byte mouse protocol are ready.
+    if (!input_mouse_init()) {
+        log_warn("input: PS/2 mouse unavailable; continuing without pointer input.");
+    }
     __asm__ volatile ("sti");
 
     if (kEnablePitSlowTickProbe) {
