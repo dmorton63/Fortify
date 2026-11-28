@@ -230,6 +230,45 @@ bool input_init(void) {
     return true;
 }
 
+bool input_keyboard_controller_init(void) {
+    constexpr uint16_t kStatusCommand = 0x64;
+    constexpr uint16_t kData = 0x60;
+    constexpr uint32_t kPollLimit = 100000;
+
+    auto write_port = [](uint16_t port, uint8_t value) {
+        for (uint32_t i = 0; i < kPollLimit; i++) {
+            if ((inb(kStatusCommand) & 0x02U) == 0) {
+                __asm__ volatile ("outb %0, %1" : : "a"(value), "Nd"(port));
+                return true;
+            }
+            __asm__ volatile ("pause");
+        }
+        return false;
+    };
+
+    for (uint32_t i = 0; i < 32 && (inb(kStatusCommand) & 0x01U) != 0; i++) {
+        (void)inb(kData);
+    }
+    if (!write_port(kStatusCommand, 0x20)) return false;
+    uint8_t config = 0;
+    bool got_config = false;
+    for (uint32_t i = 0; i < kPollLimit; i++) {
+        const uint8_t status = inb(kStatusCommand);
+        if ((status & 0x01U) == 0) {
+            __asm__ volatile ("pause");
+            continue;
+        }
+        config = inb(kData);
+        got_config = true;
+        break;
+    }
+    if (!got_config) return false;
+    const uint8_t keyboard_config = static_cast<uint8_t>((config | 0x01U) & ~0x10U);
+    if (!write_port(kStatusCommand, 0x60) || !write_port(kData, keyboard_config)) return false;
+    if (!write_port(kStatusCommand, 0xAE)) return false;
+    return true;
+}
+
 void input_on_keyboard_irq(void) {
     __atomic_fetch_add(&g_keyboard_irq_total, 1, __ATOMIC_RELAXED);
     const uint8_t status = inb(kPs2StatusPort);

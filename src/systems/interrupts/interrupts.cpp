@@ -598,6 +598,11 @@ bool interrupts_init(void) {
 
     pic_remap_and_configure();
     pit_init_100hz();
+    if (!input_keyboard_controller_init()) {
+        log_warn("input: PS/2 keyboard controller unavailable; IRQ1 remains PIC-routed only.");
+    } else {
+        log_info("input: PS/2 keyboard controller initialized; IRQ1 enabled.");
+    }
     // isr44 already covers IRQ12. The driver unmasks it only after the
     // controller and the standard three-byte mouse protocol are ready.
     if (!input_mouse_init()) {

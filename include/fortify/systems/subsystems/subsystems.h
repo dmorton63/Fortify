@@ -156,6 +156,7 @@ uint64_t usb_queue_depth_for_cpu(uint64_t cpu_index);
 uint64_t usb_queue_high_water_for_cpu(uint64_t cpu_index);
 uint64_t usb_queue_high_water_total(void);
 bool input_init(void);
+bool input_keyboard_controller_init(void);
 bool input_mouse_init(void);
 void input_on_mouse_irq(void);
 bool input_read_mouse_message(mouse_message *out_message);
