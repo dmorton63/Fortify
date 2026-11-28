@@ -1691,8 +1691,8 @@ bool compositor_focus_shell_region(surface_shell_region region) {
 
 bool compositor_route_pointer(int32_t delta_x, int32_t delta_y, uint8_t buttons) {
     if (!g_compositor_ready || g_fb == 0) return false;
-    int64_t x = static_cast<int64_t>(g_pointer_x) - delta_x;
-    int64_t y = static_cast<int64_t>(g_pointer_y) - delta_y;
+    int64_t x = static_cast<int64_t>(g_pointer_x) + delta_x;
+    int64_t y = static_cast<int64_t>(g_pointer_y) + delta_y;
     if (x < 0) x = 0;
     if (y < 0) y = 0;
     if (x >= static_cast<int64_t>(g_fb->width)) x = static_cast<int64_t>(g_fb->width) - 1;

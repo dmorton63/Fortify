@@ -602,6 +602,8 @@ bool interrupts_init(void) {
     // controller and the standard three-byte mouse protocol are ready.
     if (!input_mouse_init()) {
         log_warn("input: PS/2 mouse unavailable; continuing without pointer input.");
+    } else {
+        log_info("input: PS/2 mouse initialized; IRQ12 pointer events enabled.");
     }
     __asm__ volatile ("sti");
 
