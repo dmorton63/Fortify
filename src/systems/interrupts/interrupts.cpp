@@ -598,6 +598,8 @@ bool interrupts_init(void) {
 
     pic_remap_and_configure();
     pit_init_100hz();
+    outb(kMasterPicData, static_cast<uint8_t>(inb(kMasterPicData) & ~0x07U));
+    outb(kSlavePicData, static_cast<uint8_t>(inb(kSlavePicData) & ~0x10U));
     if (!input_keyboard_controller_init()) {
         log_warn("input: PS/2 keyboard controller unavailable; IRQ1 remains PIC-routed only.");
     } else {

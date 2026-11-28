@@ -1,5 +1,6 @@
 #include "fortify/systems/logging/log.h"
 #include "fortify/systems/scheduler/scheduler.h"
+#include "fortify/systems/serial/serial.h"
 #include "fortify/systems/subsystems/subsystems.h"
 
 namespace {
@@ -18,6 +19,7 @@ struct input_event {
 
 volatile uint64_t g_keyboard_irq_total = 0;
 volatile uint64_t g_keyboard_irq_drop_total = 0;
+volatile bool g_keyboard_first_irq_logged = false;
 volatile uint64_t g_ap_deferred_job_total = 0;
 volatile uint64_t g_input_message_sequence = 0;
 volatile uint64_t g_next_target_ap = 1;
@@ -258,6 +260,10 @@ bool input_keyboard_controller_init(void) {
             __asm__ volatile ("pause");
             continue;
         }
+        if ((status & 0x20U) != 0) {
+            (void)inb(kData);
+            continue;
+        }
         config = inb(kData);
         got_config = true;
         break;
@@ -266,6 +272,19 @@ bool input_keyboard_controller_init(void) {
     const uint8_t keyboard_config = static_cast<uint8_t>((config | 0x01U) & ~0x10U);
     if (!write_port(kStatusCommand, 0x60) || !write_port(kData, keyboard_config)) return false;
     if (!write_port(kStatusCommand, 0xAE)) return false;
+    if (!write_port(kData, 0xF4)) return false;
+    for (uint32_t i = 0; i < kPollLimit; i++) {
+        const uint8_t status = inb(kStatusCommand);
+        if ((status & 0x01U) == 0) {
+            __asm__ volatile ("pause");
+            continue;
+        }
+        if ((status & 0x20U) == 0) {
+            (void)inb(kData);
+            break;
+        }
+        (void)inb(kData);
+    }
     return true;
 }
 
@@ -283,6 +302,9 @@ void input_on_keyboard_irq(void) {
         return;
     }
     const uint8_t scancode = inb(kPs2DataPort);
+    if (!__atomic_exchange_n(&g_keyboard_first_irq_logged, true, __ATOMIC_RELAXED)) {
+        serial_write("[INFO] input: first PS/2 keyboard IRQ received.\n");
+    }
     uint64_t target_cpu = 0;
     const bool target_ok = pick_target_ap(&target_cpu);
     input_message message = {};

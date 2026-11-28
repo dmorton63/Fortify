@@ -1,4 +1,5 @@
 #include "fortify/systems/subsystems/subsystems.h"
+#include "fortify/systems/serial/serial.h"
 
 // Standard i8042 auxiliary-port / three-byte PS/2 mouse for the current
 // legacy-PIC QEMU target. This is not a USB HID driver.
@@ -16,6 +17,7 @@ uint32_t g_mouse_head = 0;
 uint32_t g_mouse_tail = 0;
 uint64_t g_mouse_drops = 0;
 bool g_mouse_ready = false;
+bool g_mouse_first_packet_logged = false;
 uint8_t g_mouse_packet[3] = {};
 uint8_t g_mouse_packet_length = 0;
 uint8_t g_mouse_delivered_buttons = 0;
@@ -180,6 +182,9 @@ void input_on_mouse_irq(void) {
     g_mouse_packet[g_mouse_packet_length++] = byte;
     if (g_mouse_packet_length == 3) {
         g_mouse_packet_length = 0;
+        if (!__atomic_exchange_n(&g_mouse_first_packet_logged, true, __ATOMIC_RELAXED)) {
+            serial_write("[INFO] input: first PS/2 mouse packet received.\n");
+        }
         enqueue_packet();
     }
 }
