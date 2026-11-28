@@ -138,6 +138,7 @@ uint64_t smp_ap_nonkick_interrupt_count(void);
 uint64_t smp_ap_wake_count_total(void);
 uint64_t smp_ap_wake_count_for_cpu(uint64_t cpu_index);
 bool usb_init(void);
+bool xhci_noop_completion_ready(void);
 void usb_on_host_irq(void);
 uint64_t usb_inject_events(uint64_t count);
 bool usb_poll_ap_processing_trigger(uint64_t cpu_index, uint64_t tick);

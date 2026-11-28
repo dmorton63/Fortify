@@ -1,8 +1,419 @@
 #include "fortify/systems/logging/log.h"
+#include "fortify/systems/memory/memory.h"
 #include "fortify/systems/scheduler/scheduler.h"
+#include "fortify/systems/kernel/kernel_string.h"
+#include "fortify/systems/serial/serial.h"
 #include "fortify/systems/subsystems/subsystems.h"
 
 namespace {
+constexpr uint64_t kPageSize = 4096;
+constexpr uint32_t kXhciMaxControllers = 4;
+constexpr uint32_t kXhciEventTrbs = 16;
+constexpr uint64_t kXhciPollTicks = 500;
+
+struct xhci_controller {
+    bool present;
+    bool initialized;
+    bool noop_complete;
+    uint8_t bus;
+    uint8_t device;
+    uint8_t function;
+    uint16_t vendor;
+    uint16_t device_id;
+    uint64_t mmio_phys;
+    uint64_t mmio_virt;
+    uint32_t mmio_size;
+    uint32_t cap_length;
+    uint32_t hcsparams1;
+    uint32_t hccparams1;
+    uint64_t dcbaa_phys;
+    uint64_t dcbaa_virt;
+    uint64_t command_phys;
+    uint64_t command_virt;
+    uint64_t event_phys;
+    uint64_t event_virt;
+    uint64_t erst_phys;
+    uint64_t erst_virt;
+};
+
+struct xhci_trb {
+    uint64_t parameter;
+    uint32_t status;
+    uint32_t control;
+};
+
+xhci_controller g_xhci_controllers[kXhciMaxControllers] = {};
+uint32_t g_xhci_controller_count = 0;
+
+uint32_t pci_read32(uint8_t bus, uint8_t device, uint8_t function, uint8_t offset) {
+    const uint32_t address = (1U << 31U) |
+                             (static_cast<uint32_t>(bus) << 16U) |
+                             (static_cast<uint32_t>(device) << 11U) |
+                             (static_cast<uint32_t>(function) << 8U) |
+                             (offset & 0xFCU);
+    uint32_t value;
+    __asm__ volatile ("outl %0, %1" : : "a"(address), "Nd"(static_cast<uint16_t>(0xCF8)));
+    __asm__ volatile ("inl %1, %0" : "=a"(value) : "Nd"(static_cast<uint16_t>(0xCFC)));
+    return value;
+}
+
+void pci_write32(uint8_t bus, uint8_t device, uint8_t function, uint8_t offset, uint32_t value) {
+    const uint32_t address = (1U << 31U) |
+                             (static_cast<uint32_t>(bus) << 16U) |
+                             (static_cast<uint32_t>(device) << 11U) |
+                             (static_cast<uint32_t>(function) << 8U) |
+                             (offset & 0xFCU);
+    __asm__ volatile ("outl %0, %1" : : "a"(address), "Nd"(static_cast<uint16_t>(0xCF8)));
+    __asm__ volatile ("outl %0, %1" : : "a"(value), "Nd"(static_cast<uint16_t>(0xCFC)));
+}
+
+uint32_t mmio_read32(uint64_t address) {
+    return *reinterpret_cast<volatile uint32_t *>(address);
+}
+
+void mmio_write32(uint64_t address, uint32_t value) {
+    *reinterpret_cast<volatile uint32_t *>(address) = value;
+    __asm__ volatile ("": : : "memory");
+}
+
+void mmio_write64(uint64_t address, uint64_t value) {
+    volatile uint32_t *p = reinterpret_cast<volatile uint32_t *>(address);
+    p[0] = static_cast<uint32_t>(value);
+    p[1] = static_cast<uint32_t>(value >> 32U);
+    __asm__ volatile ("": : : "memory");
+}
+
+void zero_page(uint64_t virt) {
+    volatile uint64_t *page = reinterpret_cast<volatile uint64_t *>(virt);
+    for (uint64_t i = 0; i < kPageSize / 8U; i++) {
+        page[i] = 0;
+    }
+}
+
+bool alloc_dma_page(uint64_t *out_phys, uint64_t *out_virt) {
+    if (out_phys == 0 || out_virt == 0) return false;
+    if (!pmm_alloc_frame(out_phys)) return false;
+    if ((*out_phys & (kPageSize - 1U)) != 0) return false;
+    const uint64_t hhdm = vmm_hhdm_offset();
+    if (hhdm == 0) return false;
+    *out_virt = hhdm + *out_phys;
+    zero_page(*out_virt);
+    return true;
+}
+
+constexpr uint64_t kX64Present = 1ULL;
+constexpr uint64_t kX64Writable = 2ULL;
+constexpr uint64_t kX64Pwt = 1ULL << 3U;
+constexpr uint64_t kX64Pcd = 1ULL << 4U;
+constexpr uint64_t kX64Huge = 1ULL << 7U;
+constexpr uint64_t kX64AddressMask = 0x000FFFFFFFFFF000ULL;
+
+uint64_t cr3_phys(void) {
+    uint64_t value;
+    __asm__ volatile ("mov %%cr3, %0" : "=r"(value));
+    return value & kX64AddressMask;
+}
+
+bool alloc_page_table(uint64_t *out_phys, volatile uint64_t **out_virt) {
+    uint64_t phys = 0;
+    if (!pmm_alloc_frame(&phys)) return false;
+    const uint64_t virt = vmm_hhdm_offset() + phys;
+    volatile uint64_t *table = reinterpret_cast<volatile uint64_t *>(virt);
+    for (uint64_t i = 0; i < 512; i++) table[i] = 0;
+    *out_phys = phys;
+    *out_virt = table;
+    return true;
+}
+
+bool map_mmio_4k(uint64_t virt, uint64_t phys) {
+    virt &= ~0xFFFULL;
+    phys &= ~0xFFFULL;
+    const uint64_t hhdm = vmm_hhdm_offset();
+    volatile uint64_t *pml4 = reinterpret_cast<volatile uint64_t *>(hhdm + cr3_phys());
+
+    uint64_t pml4_index = (virt >> 39U) & 0x1FFU;
+    if ((pml4[pml4_index] & kX64Present) == 0) {
+        uint64_t pdpt_phys;
+        volatile uint64_t *pdpt;
+        if (!alloc_page_table(&pdpt_phys, &pdpt)) return false;
+        pml4[pml4_index] = pdpt_phys | kX64Present | kX64Writable;
+    }
+    volatile uint64_t *pdpt = reinterpret_cast<volatile uint64_t *>(
+        hhdm + (pml4[pml4_index] & kX64AddressMask));
+
+    uint64_t pdpt_index = (virt >> 30U) & 0x1FFU;
+    if ((pdpt[pdpt_index] & kX64Present) == 0) {
+        uint64_t pd_phys;
+        volatile uint64_t *pd;
+        if (!alloc_page_table(&pd_phys, &pd)) return false;
+        pdpt[pdpt_index] = pd_phys | kX64Present | kX64Writable;
+    } else if ((pdpt[pdpt_index] & kX64Huge) != 0) {
+        const uint64_t huge_base = pdpt[pdpt_index] & kX64AddressMask & ~0x3FFFFFFFULL;
+        uint64_t pd_phys;
+        volatile uint64_t *pd;
+        if (!alloc_page_table(&pd_phys, &pd)) return false;
+        for (uint64_t i = 0; i < 512; i++) {
+            pd[i] = (huge_base + i * 0x200000ULL) | kX64Present | kX64Writable;
+        }
+        pdpt[pdpt_index] = pd_phys | kX64Present | kX64Writable;
+    }
+    volatile uint64_t *pd = reinterpret_cast<volatile uint64_t *>(
+        hhdm + (pdpt[pdpt_index] & kX64AddressMask));
+
+    uint64_t pd_index = (virt >> 21U) & 0x1FFU;
+    if ((pd[pd_index] & kX64Present) == 0) {
+        uint64_t pt_phys;
+        volatile uint64_t *pt;
+        if (!alloc_page_table(&pt_phys, &pt)) return false;
+        pd[pd_index] = pt_phys | kX64Present | kX64Writable;
+    } else if ((pd[pd_index] & kX64Huge) != 0) {
+        const uint64_t huge_base = pd[pd_index] & kX64AddressMask & ~0x1FFFFFULL;
+        uint64_t pt_phys;
+        volatile uint64_t *pt;
+        if (!alloc_page_table(&pt_phys, &pt)) return false;
+        for (uint64_t i = 0; i < 512; i++) {
+            pt[i] = (huge_base + i * 0x1000ULL) | kX64Present | kX64Writable |
+                    kX64Pwt | kX64Pcd;
+        }
+        pd[pd_index] = pt_phys | kX64Present | kX64Writable;
+    }
+    volatile uint64_t *pt = reinterpret_cast<volatile uint64_t *>(
+        hhdm + (pd[pd_index] & kX64AddressMask));
+
+    uint64_t pt_index = (virt >> 12U) & 0x1FFU;
+    pt[pt_index] = phys | kX64Present | kX64Writable | kX64Pwt | kX64Pcd;
+    __asm__ volatile ("invlpg (%0)" : : "r"(virt) : "memory");
+    return true;
+}
+
+uint64_t timer_start(void) {
+    return timer_ticks();
+}
+
+bool timed_out(uint64_t start, uint64_t ticks) {
+    const uint64_t now = timer_ticks();
+    return now >= start ? (now - start) >= ticks : (now + (~start + 1U)) >= ticks;
+}
+
+void cpu_pause(void) {
+    __asm__ volatile ("pause" : : : "memory");
+}
+
+void log_hex(const char *prefix, uint64_t value) {
+    char hex[19];
+    kernel_format_hex64(hex, value);
+    serial_write(prefix);
+    serial_write(hex);
+}
+
+bool scan_xhci_controller(void) {
+    g_xhci_controller_count = 0;
+    for (uint32_t bus = 0; bus < 256 && g_xhci_controller_count < kXhciMaxControllers; bus++) {
+        for (uint32_t device = 0; device < 32 && g_xhci_controller_count < kXhciMaxControllers; device++) {
+            for (uint32_t function = 0; function < 8 && g_xhci_controller_count < kXhciMaxControllers; function++) {
+                const uint32_t vendor_device = pci_read32(static_cast<uint8_t>(bus),
+                                                          static_cast<uint8_t>(device),
+                                                          static_cast<uint8_t>(function), 0);
+                if ((vendor_device & 0xFFFFU) == 0xFFFFU) continue;
+                const uint32_t class_rev = pci_read32(static_cast<uint8_t>(bus),
+                                                      static_cast<uint8_t>(device),
+                                                      static_cast<uint8_t>(function), 8);
+                const uint32_t class_code = class_rev >> 8U;
+                if ((class_code & 0xFFFFFFU) != 0x0C0330U) continue;
+                xhci_controller &c = g_xhci_controllers[g_xhci_controller_count++];
+                c.present = true;
+                c.bus = static_cast<uint8_t>(bus);
+                c.device = static_cast<uint8_t>(device);
+                c.function = static_cast<uint8_t>(function);
+                c.vendor = static_cast<uint16_t>(vendor_device);
+                c.device_id = static_cast<uint16_t>(vendor_device >> 16U);
+            }
+        }
+    }
+    return g_xhci_controller_count != 0;
+}
+
+bool configure_bar(xhci_controller *c) {
+    const uint32_t bar0 = pci_read32(c->bus, c->device, c->function, 0x10);
+    if ((bar0 & 1U) != 0) return false;
+    uint64_t bar = bar0 & ~0xFU;
+    if ((bar0 & 0x6U) == 0x4U) {
+        const uint32_t bar1 = pci_read32(c->bus, c->device, c->function, 0x14);
+        bar |= static_cast<uint64_t>(bar1) << 32U;
+    }
+    if (bar == 0) return false;
+    const uint16_t command = static_cast<uint16_t>(pci_read32(c->bus, c->device, c->function, 4));
+    pci_write32(c->bus, c->device, c->function, 4,
+                pci_read32(c->bus, c->device, c->function, 4) | 0x6U);
+    c->mmio_phys = bar;
+    c->mmio_virt = vmm_hhdm_offset() + bar;
+    if (!map_mmio_4k(c->mmio_virt, c->mmio_phys)) {
+        serial_write("xhci: MMIO page-table mapping failed\n");
+        return false;
+    }
+    log_hex("xhci: MMIO BAR phys=", c->mmio_phys);
+    serial_write(" virt=");
+    char virt_hex[19];
+    kernel_format_hex64(virt_hex, c->mmio_virt);
+    serial_write(virt_hex);
+    serial_write("\n");
+    (void)command;
+    return true;
+}
+
+void xhci_handoff(xhci_controller *c) {
+    const uint64_t hcc1_addr = c->mmio_virt + 0x10U;
+    c->hccparams1 = mmio_read32(hcc1_addr);
+    const uint32_t ecp = (c->hccparams1 >> 16U) & 0xFFFFU;
+    if (ecp == 0) return;
+    uint32_t offset = ecp * 4U;
+    for (uint32_t i = 0; i < 64 && offset != 0; i++) {
+        const uint32_t legacy = mmio_read32(c->mmio_virt + offset);
+        if ((legacy & 0xFFU) == 1U) {
+            mmio_write32(c->mmio_virt + offset, legacy | (1U << 24U));
+            const uint64_t start = timer_start();
+            while (mmio_read32(c->mmio_virt + offset) & (1U << 16U)) {
+                if (timed_out(start, 100)) break;
+                cpu_pause();
+            }
+            return;
+        }
+        offset = ((legacy >> 8U) & 0xFFU) * 4U;
+    }
+}
+
+bool wait_for_reset(xhci_controller *c) {
+    const uint64_t op = c->mmio_virt + c->cap_length;
+    mmio_write32(op, mmio_read32(op) & ~1U);
+    mmio_write32(op, mmio_read32(op) | 2U);
+    const uint64_t start = timer_start();
+    while (mmio_read32(op) & 2U) {
+        if (timed_out(start, kXhciPollTicks)) return false;
+        cpu_pause();
+    }
+    while (mmio_read32(op + 4U) & (1U << 11U)) {
+        if (timed_out(start, kXhciPollTicks)) return false;
+        cpu_pause();
+    }
+    return true;
+}
+
+bool initialize_xhci_controller(xhci_controller *c) {
+    c->cap_length = mmio_read32(c->mmio_virt) & 0xFFU;
+    if (c->cap_length < 0x20U) return false;
+    c->hcsparams1 = mmio_read32(c->mmio_virt + 4U);
+    c->hccparams1 = mmio_read32(c->mmio_virt + 0x10U);
+    const uint32_t dboff = mmio_read32(c->mmio_virt + 0x14U);
+    const uint32_t rtsoff = mmio_read32(c->mmio_virt + 0x18U);
+    if ((dboff & 0x3U) != 0 || (rtsoff & 0x1FU) != 0) return false;
+    if (!map_mmio_4k(c->mmio_virt + (dboff & ~0xFFFU),
+                     c->mmio_phys + (dboff & ~0xFFFU))) return false;
+    if (!map_mmio_4k(c->mmio_virt + (rtsoff & ~0xFFFU),
+                     c->mmio_phys + (rtsoff & ~0xFFFU))) return false;
+    xhci_handoff(c);
+    if (!wait_for_reset(c)) return false;
+
+    const uint64_t op = c->mmio_virt + c->cap_length;
+    const uint32_t page_size = mmio_read32(op + 8U);
+    if ((page_size & 1U) == 0) return false;
+
+    if (!alloc_dma_page(&c->dcbaa_phys, &c->dcbaa_virt)) return false;
+    if (!alloc_dma_page(&c->command_phys, &c->command_virt)) return false;
+    if (!alloc_dma_page(&c->event_phys, &c->event_virt)) return false;
+    if (!alloc_dma_page(&c->erst_phys, &c->erst_virt)) return false;
+
+    const uint32_t hcsparams2 = mmio_read32(c->mmio_virt + 0x08U);
+    const uint32_t scratch_low = hcsparams2 & 0x1FU;
+    const uint32_t scratch_high = (hcsparams2 >> 21U) & 0x1FU;
+    const uint32_t scratch_count = scratch_low | (scratch_high << 5U);
+    if (scratch_count != 0) {
+        uint64_t scratch_array_phys = 0;
+        uint64_t scratch_array_virt = 0;
+        if (!alloc_dma_page(&scratch_array_phys, &scratch_array_virt)) return false;
+        volatile uint64_t *dcbaa = reinterpret_cast<volatile uint64_t *>(c->dcbaa_virt);
+        dcbaa[0] = scratch_array_phys;
+        for (uint32_t i = 0; i < scratch_count; i++) {
+            uint64_t scratch_phys = 0;
+            uint64_t scratch_virt = 0;
+            if (!alloc_dma_page(&scratch_phys, &scratch_virt)) return false;
+            reinterpret_cast<volatile uint64_t *>(scratch_array_virt)[i] = scratch_phys;
+        }
+    }
+    mmio_write64(op + 0x30U, c->dcbaa_phys);
+    mmio_write64(op + 0x18U, c->command_phys | 1U);
+
+    volatile uint64_t *erst = reinterpret_cast<volatile uint64_t *>(c->erst_virt);
+    erst[0] = c->event_phys;
+    reinterpret_cast<volatile uint32_t *>(c->erst_virt)[2] = kXhciEventTrbs;
+
+    const uint64_t rt = c->mmio_virt + mmio_read32(c->mmio_virt + 0x18U);
+    const uint64_t ir0 = rt + 32U;
+    mmio_write32(ir0 + 0x00U, mmio_read32(ir0 + 0x00U) & ~2U);
+    mmio_write32(ir0 + 0x08U, kXhciEventTrbs);
+    mmio_write64(ir0 + 0x10U, c->erst_phys);
+    mmio_write64(ir0 + 0x18U, c->event_phys);
+
+    const uint32_t max_slots = c->hcsparams1 & 0xFFU;
+    mmio_write32(op + 0x38U, max_slots != 0 ? 1U : 0U);
+
+    xhci_trb *command = reinterpret_cast<xhci_trb *>(c->command_virt);
+    command[0].parameter = 0;
+    command[0].status = 0;
+    command[0].control = (23U << 10U) | 1U;
+    __asm__ volatile ("": : : "memory");
+
+    mmio_write32(op, mmio_read32(op) | 1U);
+    const uint64_t start = timer_start();
+    char status_before_hex[19];
+    char crcr_low_hex[19];
+    char crcr_high_hex[19];
+    kernel_format_hex64(status_before_hex, mmio_read32(op + 4U));
+    kernel_format_hex64(crcr_low_hex, mmio_read32(op + 0x18U));
+    kernel_format_hex64(crcr_high_hex, mmio_read32(op + 0x1CU));
+    serial_write("xhci: pre-NoOp USBSTS=");
+    serial_write(status_before_hex);
+    serial_write(" CRCR=");
+    serial_write(crcr_high_hex);
+    serial_write(crcr_low_hex);
+    serial_write("\n");
+    for (;;) {
+        const uint32_t status = mmio_read32(op + 4U);
+        if ((status & 1U) == 0 && (status & (1U << 11U)) == 0) break;
+        if (timed_out(start, kXhciPollTicks)) return false;
+        cpu_pause();
+    }
+
+    const uint64_t db = c->mmio_virt + mmio_read32(c->mmio_virt + 0x14U);
+    mmio_write32(db, 0);
+
+    c->initialized = true;
+    return true;
+}
+
+bool poll_noop_completion(xhci_controller *c) {
+    if (!c->initialized || c->noop_complete) return c->noop_complete;
+    volatile xhci_trb *event = reinterpret_cast<volatile xhci_trb *>(c->event_virt);
+    const uint64_t rt = c->mmio_virt + mmio_read32(c->mmio_virt + 0x18U);
+    const uint64_t ir0 = rt + 32U;
+    for (uint32_t i = 0; i < kXhciEventTrbs; i++) {
+        if ((event[i].control & 1U) == 0) continue;
+        const uint32_t trb_type = (event[i].control >> 10U) & 0x3FU;
+        const uint32_t completion_code = (event[i].status >> 24U) & 0xFFU;
+        if (trb_type != 32U) continue;
+        if (event[i].parameter != c->command_phys) continue;
+        if (completion_code != 1U) {
+            log_hex("xhci: hardware No-Op completion failure code=", completion_code);
+            serial_write("\n");
+            return false;
+        }
+        c->noop_complete = true;
+        mmio_write32(ir0 + 0x00U, mmio_read32(ir0 + 0x00U) | 1U);
+        return true;
+    }
+    (void)ir0;
+    return false;
+}
+
 constexpr uint64_t kMaxCpus = 64;
 constexpr uint32_t kUsbQueueCapacity = 32;
 constexpr uint64_t kUsbBatchPerApJob = 8;
@@ -116,7 +527,93 @@ bool usb_init(void) {
         __atomic_store_n(&g_usb_queue_high_water_by_cpu[i], 0, __ATOMIC_RELAXED);
     }
     log_info("usb: host IRQ queue + AP deferred processing ready.");
+    if (!pmm_ready() || !vmm_ready()) {
+        log_warn("xhci: unavailable because memory subsystem is not ready.");
+        return true;
+    }
+    if (!scan_xhci_controller()) {
+        log_warn("xhci: no PCI class 0C/03/30 controller found.");
+        return true;
+    }
+    for (uint32_t i = 0; i < g_xhci_controller_count; i++) {
+        xhci_controller &c = g_xhci_controllers[i];
+        char bus_hex[19];
+        char dev_hex[19];
+        char fn_hex[19];
+        char vendor_hex[19];
+        char device_hex[19];
+        kernel_format_hex64(bus_hex, c.bus);
+        kernel_format_hex64(dev_hex, c.device);
+        kernel_format_hex64(fn_hex, c.function);
+        kernel_format_hex64(vendor_hex, c.vendor);
+        kernel_format_hex64(device_hex, c.device_id);
+        serial_write("xhci: PCI controller bus=");
+        serial_write(bus_hex);
+        serial_write(" dev=");
+        serial_write(dev_hex);
+        serial_write(" fn=");
+        serial_write(fn_hex);
+        serial_write(" vendor=");
+        serial_write(vendor_hex);
+        serial_write(" device=");
+        serial_write(device_hex);
+        serial_write("\n");
+        if (!configure_bar(&c)) {
+            log_warn("xhci: unsupported or invalid MMIO BAR.");
+            continue;
+        }
+        c.initialized = false;
+        c.noop_complete = false;
+        if (!initialize_xhci_controller(&c)) {
+            log_warn("xhci: controller reset/startup failed.");
+            continue;
+        }
+        char cap_hex[19];
+        char slots_hex[19];
+        char ports_hex[19];
+        kernel_format_hex64(cap_hex, c.cap_length);
+        kernel_format_hex64(slots_hex, c.hcsparams1 & 0xFFU);
+        kernel_format_hex64(ports_hex, (c.hcsparams1 >> 24U) & 0xFFU);
+        serial_write("xhci: controller ready cap_length=");
+        serial_write(cap_hex);
+        serial_write(" slots=");
+        serial_write(slots_hex);
+        serial_write(" ports=");
+        serial_write(ports_hex);
+        serial_write("\n");
+
+        const uint64_t start = timer_start();
+        bool timed_out_wait = false;
+        while (!poll_noop_completion(&c)) {
+            if (timed_out(start, kXhciPollTicks)) {
+                timed_out_wait = true;
+                break;
+            }
+            cpu_pause();
+        }
+        if (timed_out_wait) {
+            char status_hex[19];
+            const uint64_t op = c.mmio_virt + c.cap_length;
+            kernel_format_hex64(status_hex, mmio_read32(op + 4U));
+            serial_write("xhci: hardware No-Op completion timeout usb_status=");
+            serial_write(status_hex);
+            serial_write("\n");
+        } else if (c.noop_complete) {
+            char trb_hex[19];
+            kernel_format_hex64(trb_hex, c.command_phys);
+            serial_write("xhci: hardware No-Op completion Success trb=");
+            serial_write(trb_hex);
+            serial_write(" completion_code=1\n");
+        }
+    }
     return true;
+}
+
+bool xhci_noop_completion_ready(void) {
+    for (uint32_t i = 0; i < g_xhci_controller_count; i++) {
+        if (g_xhci_controllers[i].noop_complete) return true;
+    }
+    return false;
 }
 
 void usb_on_host_irq(void) {

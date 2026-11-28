@@ -1148,6 +1148,7 @@ void kernel_service_runtime_commands_impl(void) {
     };
 
     kernel_poll_filesystem_surface_runtime_tasks();
+    xhci_noop_completion_ready();
     // Keep pointer events independent of serial/keyboard arbitration and the
     // runtime router's deliberate test-backlog pause.
     input_dispatch_mouse_events();
