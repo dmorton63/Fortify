@@ -1,4 +1,4 @@
-.PHONY: all build-kernel build-kernel-stress limine-binaries image image-stress usb-image usb-image-stress usb-image-diagnostic test-boot-diagnostics run run-share run-stress clean FORCE
+.PHONY: all build-kernel build-kernel-stress limine-binaries image image-stress usb-image usb-image-stress usb-image-diagnostic test-boot-diagnostics test-mmio-mapping run run-share run-stress clean FORCE
 
 CLANG ?= clang++
 HOST_CXX ?= c++
@@ -313,6 +313,14 @@ usb-image-diagnostic:
 	@$(MAKE) BUILD_DIR=build-diagnostic LINKER_SCRIPT=build/linker.ld \
 		LIMINE_BINARIES='$(SHARED_LIMINE_BINARIES)' BOOT_DIAGNOSTICS=1 \
 		DISPLAY_LOGS=1 DISPLAY_INFO_LOGS=1 AP_STRESS=0 usb-image
+
+test-mmio-mapping:
+	@mkdir -p build/tests
+	@$(HOST_CXX) -std=c++17 -Wall -Wextra -Werror -g \
+		-fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude \
+		-DFORTIFY_MMIO_HOST_TEST=1 tests/mmio_mapping_test.cpp \
+		src/systems/memory/mmio.cpp -o build/tests/mmio-mapping
+	@ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 build/tests/mmio-mapping
 
 test-boot-diagnostics:
 	@mkdir -p build/tests

@@ -1,6 +1,7 @@
 #include "fortify/systems/boot/boot.h"
 #include "fortify/systems/console/console.h"
 #include "fortify/systems/logging/log.h"
+#include "fortify/systems/memory/memory.h"
 #include "fortify/systems/serial/serial.h"
 #include "fortify/systems/scheduler/scheduler.h"
 #include "fortify/systems/subsystems/subsystems.h"
@@ -258,13 +259,17 @@ bool apic_mmio_ready(void) {
     }
 
     uint64_t memmap_type = ~0ULL;
-    if (!apic_phys_range_in_memmap(g_apic_phys_base, kApicPageSize, &memmap_type)) {
-        g_apic_memmap_type = ~0ULL;
-        return false;
-    }
+    // The APIC MSR identifies this MMIO page even when firmware omits it.
+    apic_phys_range_in_memmap(g_apic_phys_base, kApicPageSize, &memmap_type);
     g_apic_memmap_type = memmap_type;
 
     if (memmap_type == LIMINE_MEMMAP_USABLE) {
+        log_error("smp: LAPIC register page overlaps usable RAM.");
+        return false;
+    }
+    const uint64_t virt = hhdm->offset + g_apic_phys_base;
+    if (!vmm_map_mmio_page(virt, g_apic_phys_base)) {
+        log_error("smp: LAPIC MMIO page mapping failed; registers will not be accessed.");
         return false;
     }
     return true;
@@ -484,6 +489,10 @@ bool smp_init(void) {
     local_apic_enable_current_cpu();
     log_smp_apic_readiness((g_apic_x2apic_ready || g_apic_mmio_ready) ? "ready" : "not-ready",
                            g_apic_phys_base, g_apic_memmap_type);
+    if (apic_enabled && !g_apic_x2apic_ready && !g_apic_mmio_ready) {
+        log_error("smp: local APIC registers unavailable; AP startup aborted.");
+        return false;
+    }
 
     for (uint64_t i = 0; i < smp->cpu_count; i++) {
         struct limine_smp_info *cpu = smp->cpus[i];

@@ -283,6 +283,9 @@ bool worker_slot_canary_ok(uint64_t *lo, uint64_t *hi) {
 }
 
 [[noreturn]] void panic_exception(interrupt_frame *ctx) {
+    uint64_t fault_address = 0;
+    if ((ctx->vector & 0xffU) == 14U)
+        __asm__ volatile ("mov %%cr2, %0" : "=r"(fault_address));
     uint64_t vec = ctx->vector & 0xff;
     serial_write("\n\n[FATAL] CPU exception: ");
     if (vec < 32) {
@@ -301,6 +304,11 @@ bool worker_slot_canary_ok(uint64_t *lo, uint64_t *hi) {
     serial_write(" rflags=");
     serial_write_hex64(ctx->rflags);
     serial_write("\n");
+    if (vec == 14U) {
+        serial_write("[FATAL] cr2=");
+        serial_write_hex64(fault_address);
+        serial_write("\n");
+    }
 
     __asm__ volatile ("cli");
     for (;;) {

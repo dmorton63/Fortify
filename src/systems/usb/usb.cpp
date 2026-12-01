@@ -103,91 +103,6 @@ bool alloc_dma_page(uint64_t *out_phys, uint64_t *out_virt) {
     return true;
 }
 
-constexpr uint64_t kX64Present = 1ULL;
-constexpr uint64_t kX64Writable = 2ULL;
-constexpr uint64_t kX64Pwt = 1ULL << 3U;
-constexpr uint64_t kX64Pcd = 1ULL << 4U;
-constexpr uint64_t kX64Huge = 1ULL << 7U;
-constexpr uint64_t kX64AddressMask = 0x000FFFFFFFFFF000ULL;
-
-uint64_t cr3_phys(void) {
-    uint64_t value;
-    __asm__ volatile ("mov %%cr3, %0" : "=r"(value));
-    return value & kX64AddressMask;
-}
-
-bool alloc_page_table(uint64_t *out_phys, volatile uint64_t **out_virt) {
-    uint64_t phys = 0;
-    if (!pmm_alloc_frame(&phys)) return false;
-    const uint64_t virt = vmm_hhdm_offset() + phys;
-    volatile uint64_t *table = reinterpret_cast<volatile uint64_t *>(virt);
-    for (uint64_t i = 0; i < 512; i++) table[i] = 0;
-    *out_phys = phys;
-    *out_virt = table;
-    return true;
-}
-
-bool map_mmio_4k(uint64_t virt, uint64_t phys) {
-    virt &= ~0xFFFULL;
-    phys &= ~0xFFFULL;
-    const uint64_t hhdm = vmm_hhdm_offset();
-    volatile uint64_t *pml4 = reinterpret_cast<volatile uint64_t *>(hhdm + cr3_phys());
-
-    uint64_t pml4_index = (virt >> 39U) & 0x1FFU;
-    if ((pml4[pml4_index] & kX64Present) == 0) {
-        uint64_t pdpt_phys;
-        volatile uint64_t *pdpt;
-        if (!alloc_page_table(&pdpt_phys, &pdpt)) return false;
-        pml4[pml4_index] = pdpt_phys | kX64Present | kX64Writable;
-    }
-    volatile uint64_t *pdpt = reinterpret_cast<volatile uint64_t *>(
-        hhdm + (pml4[pml4_index] & kX64AddressMask));
-
-    uint64_t pdpt_index = (virt >> 30U) & 0x1FFU;
-    if ((pdpt[pdpt_index] & kX64Present) == 0) {
-        uint64_t pd_phys;
-        volatile uint64_t *pd;
-        if (!alloc_page_table(&pd_phys, &pd)) return false;
-        pdpt[pdpt_index] = pd_phys | kX64Present | kX64Writable;
-    } else if ((pdpt[pdpt_index] & kX64Huge) != 0) {
-        const uint64_t huge_base = pdpt[pdpt_index] & kX64AddressMask & ~0x3FFFFFFFULL;
-        uint64_t pd_phys;
-        volatile uint64_t *pd;
-        if (!alloc_page_table(&pd_phys, &pd)) return false;
-        for (uint64_t i = 0; i < 512; i++) {
-            pd[i] = (huge_base + i * 0x200000ULL) | kX64Present | kX64Writable;
-        }
-        pdpt[pdpt_index] = pd_phys | kX64Present | kX64Writable;
-    }
-    volatile uint64_t *pd = reinterpret_cast<volatile uint64_t *>(
-        hhdm + (pdpt[pdpt_index] & kX64AddressMask));
-
-    uint64_t pd_index = (virt >> 21U) & 0x1FFU;
-    if ((pd[pd_index] & kX64Present) == 0) {
-        uint64_t pt_phys;
-        volatile uint64_t *pt;
-        if (!alloc_page_table(&pt_phys, &pt)) return false;
-        pd[pd_index] = pt_phys | kX64Present | kX64Writable;
-    } else if ((pd[pd_index] & kX64Huge) != 0) {
-        const uint64_t huge_base = pd[pd_index] & kX64AddressMask & ~0x1FFFFFULL;
-        uint64_t pt_phys;
-        volatile uint64_t *pt;
-        if (!alloc_page_table(&pt_phys, &pt)) return false;
-        for (uint64_t i = 0; i < 512; i++) {
-            pt[i] = (huge_base + i * 0x1000ULL) | kX64Present | kX64Writable |
-                    kX64Pwt | kX64Pcd;
-        }
-        pd[pd_index] = pt_phys | kX64Present | kX64Writable;
-    }
-    volatile uint64_t *pt = reinterpret_cast<volatile uint64_t *>(
-        hhdm + (pd[pd_index] & kX64AddressMask));
-
-    uint64_t pt_index = (virt >> 12U) & 0x1FFU;
-    pt[pt_index] = phys | kX64Present | kX64Writable | kX64Pwt | kX64Pcd;
-    __asm__ volatile ("invlpg (%0)" : : "r"(virt) : "memory");
-    return true;
-}
-
 uint64_t timer_start(void) {
     return timer_ticks();
 }
@@ -259,7 +174,7 @@ bool configure_bar(xhci_controller *c) {
                 pci_read32(c->bus, c->device, c->function, 4) | 0x6U);
     c->mmio_phys = bar;
     c->mmio_virt = vmm_hhdm_offset() + bar;
-    if (!map_mmio_4k(c->mmio_virt, c->mmio_phys)) {
+    if (!vmm_map_mmio_page(c->mmio_virt, c->mmio_phys)) {
         serial_write("xhci: MMIO page-table mapping failed\n");
         return false;
     }
@@ -319,9 +234,9 @@ bool initialize_xhci_controller(xhci_controller *c) {
     const uint32_t dboff = mmio_read32(c->mmio_virt + 0x14U);
     const uint32_t rtsoff = mmio_read32(c->mmio_virt + 0x18U);
     if ((dboff & 0x3U) != 0 || (rtsoff & 0x1FU) != 0) return false;
-    if (!map_mmio_4k(c->mmio_virt + (dboff & ~0xFFFU),
+    if (!vmm_map_mmio_page(c->mmio_virt + (dboff & ~0xFFFU),
                      c->mmio_phys + (dboff & ~0xFFFU))) return false;
-    if (!map_mmio_4k(c->mmio_virt + (rtsoff & ~0xFFFU),
+    if (!vmm_map_mmio_page(c->mmio_virt + (rtsoff & ~0xFFFU),
                      c->mmio_phys + (rtsoff & ~0xFFFU))) return false;
     diagnostic_stage("ownership handoff");
     xhci_handoff(c);

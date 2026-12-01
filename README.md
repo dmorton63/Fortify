@@ -162,6 +162,15 @@ says **no signal** or stays lit black, and include the last bootloader text.
 Framebuffer failure, an earlier fault, or a firmware/boot problem is still
 possible; a black screen alone does not identify xHCI as the cause.
 
+Page-fault reports include `cr2` (the faulting virtual address). An early fault
+after `BEGIN SMP` is before xHCI setup. The legacy xAPIC path explicitly maps
+its register page through the active four-level page tables before access;
+a reserved firmware memory-map entry alone does not establish an HHDM mapping.
+SMP and xHCI share this boot-time MMIO mapper, separate from the bookkeeping-only
+`vmm_map_page` API. Run `make test-mmio-mapping` for simulated mapping checks,
+including missing pages and huge-page splitting; physical boot still needs
+to be retested after rebuilding the diagnostic image.
+
 The kernel's current serial backend is legacy COM1 (`0x3F8`), **38400 baud,
 8N1**, without hardware flow control. A USB-to-serial adapter plugged into the
 test machine is not supported by this backend.

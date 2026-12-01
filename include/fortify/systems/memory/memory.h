@@ -14,6 +14,9 @@ bool vmm_map_page(uint64_t virt_addr, uint64_t phys_addr, uint64_t flags);
 bool vmm_unmap_page(uint64_t virt_addr);
 bool vmm_translate(uint64_t virt_addr, uint64_t *out_phys_addr);
 
+// Boot-time hardware mapping; unlike vmm_map_page, updates the active page tables.
+bool vmm_map_mmio_page(uint64_t virt_addr, uint64_t phys_addr);
+
 uint64_t vmm_hhdm_offset(void);
 
 #endif
