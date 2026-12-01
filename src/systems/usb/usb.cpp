@@ -208,6 +208,16 @@ void log_hex(const char *prefix, uint64_t value) {
     serial_write(hex);
 }
 
+void diagnostic_stage(const char *stage) {
+#if FORTIFY_BOOT_DIAGNOSTICS
+    serial_write("[BOOT] xhci: ");
+    serial_write(stage);
+    serial_write("\n");
+#else
+    (void)stage;
+#endif
+}
+
 bool scan_xhci_controller(void) {
     g_xhci_controller_count = 0;
     for (uint32_t bus = 0; bus < 256 && g_xhci_controller_count < kXhciMaxControllers; bus++) {
@@ -301,6 +311,7 @@ bool wait_for_reset(xhci_controller *c) {
 }
 
 bool initialize_xhci_controller(xhci_controller *c) {
+    diagnostic_stage("reading capabilities and mapping registers");
     c->cap_length = mmio_read32(c->mmio_virt) & 0xFFU;
     if (c->cap_length < 0x20U) return false;
     c->hcsparams1 = mmio_read32(c->mmio_virt + 4U);
@@ -312,9 +323,12 @@ bool initialize_xhci_controller(xhci_controller *c) {
                      c->mmio_phys + (dboff & ~0xFFFU))) return false;
     if (!map_mmio_4k(c->mmio_virt + (rtsoff & ~0xFFFU),
                      c->mmio_phys + (rtsoff & ~0xFFFU))) return false;
+    diagnostic_stage("ownership handoff");
     xhci_handoff(c);
+    diagnostic_stage("halt and reset");
     if (!wait_for_reset(c)) return false;
 
+    diagnostic_stage("allocating DMA structures");
     const uint64_t op = c->mmio_virt + c->cap_length;
     const uint32_t page_size = mmio_read32(op + 8U);
     if ((page_size & 1U) == 0) return false;
@@ -366,6 +380,7 @@ bool initialize_xhci_controller(xhci_controller *c) {
     command[0].control = (23U << 10U) | 1U;
     __asm__ volatile ("": : : "memory");
 
+    diagnostic_stage("starting controller");
     mmio_write32(op, mmio_read32(op) | 1U);
     const uint64_t start = timer_start();
     char status_before_hex[19];
@@ -388,6 +403,7 @@ bool initialize_xhci_controller(xhci_controller *c) {
     }
 
     const uint64_t db = c->mmio_virt + mmio_read32(c->mmio_virt + 0x14U);
+    diagnostic_stage("submitting No-Op command");
     mmio_write32(db, 0);
 
     c->initialized = true;
@@ -554,6 +570,7 @@ bool usb_init(void) {
         log_warn("xhci: unavailable because memory subsystem is not ready.");
         return true;
     }
+    diagnostic_stage("PCI scan");
     if (!scan_xhci_controller()) {
         log_warn("xhci: no PCI class 0C/03/30 controller found.");
         return true;
@@ -581,6 +598,7 @@ bool usb_init(void) {
         serial_write(" device=");
         serial_write(device_hex);
         serial_write("\n");
+        diagnostic_stage("mapping BAR");
         if (!configure_bar(&c)) {
             log_warn("xhci: unsupported or invalid MMIO BAR.");
             continue;

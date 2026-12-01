@@ -34,26 +34,43 @@ static bool claim_bootstrap_role(void) {
     return expected == 0;
 }
 
+static bool init_subsystem(const char *name, bool (*initialize)(void)) {
+#if FORTIFY_BOOT_DIAGNOSTICS
+    serial_write("[BOOT] BEGIN ");
+    serial_write(name);
+    serial_write("\n");
+#else
+    (void)name;
+#endif
+    const bool ready = initialize();
+#if FORTIFY_BOOT_DIAGNOSTICS
+    serial_write(ready ? "[BOOT] OK " : "[BOOT] FAILED ");
+    serial_write(name);
+    serial_write("\n");
+#endif
+    return ready;
+}
+
 static bool init_subsystems(void) {
-    if (!interrupts_init()) return false;
-    if (!memory_init()) return false;
-    if (!scheduler_init()) return false;
-    if (!smp_init()) return false;
-    if (!usb_init()) return false;
-    if (!input_init()) return false;
+    if (!init_subsystem("interrupts", interrupts_init)) return false;
+    if (!init_subsystem("memory", memory_init)) return false;
+    if (!init_subsystem("scheduler", scheduler_init)) return false;
+    if (!init_subsystem("smp", smp_init)) return false;
+    if (!init_subsystem("usb", usb_init)) return false;
+    if (!init_subsystem("input", input_init)) return false;
     kernel_configure_filesystem_sector_reader_bridge();
-    if (!filesystem_init()) return false;
-    if (!port_manager_init()) return false;
-    if (!video_init()) return false;
-    if (!renderer_init()) return false;
-    if (!compositor_init()) return false;
-    if (!networking_init()) return false;
-    if (!webaccess_init()) return false;
-    if (!webcam_init()) return false;
-    if (!audio_init()) return false;
-    if (!tpm_init()) return false;
-    if (!secureboot_init()) return false;
-    if (!quantum_sim_init()) return false;
+    if (!init_subsystem("filesystem", filesystem_init)) return false;
+    if (!init_subsystem("ports", port_manager_init)) return false;
+    if (!init_subsystem("video", video_init)) return false;
+    if (!init_subsystem("renderer", renderer_init)) return false;
+    if (!init_subsystem("compositor", compositor_init)) return false;
+    if (!init_subsystem("networking", networking_init)) return false;
+    if (!init_subsystem("webaccess", webaccess_init)) return false;
+    if (!init_subsystem("webcam", webcam_init)) return false;
+    if (!init_subsystem("audio", audio_init)) return false;
+    if (!init_subsystem("tpm", tpm_init)) return false;
+    if (!init_subsystem("secureboot", secureboot_init)) return false;
+    if (!init_subsystem("quantum", quantum_sim_init)) return false;
 
     return true;
 }
@@ -78,6 +95,14 @@ extern "C" void _start(void) {
     if (!claim_bootstrap_role()) {
         halt_forever();
     }
+#if FORTIFY_BOOT_DIAGNOSTICS
+    if (!boot_protocol_ready()) halt_forever();
+    if (!console_init()) {
+        serial_write("[ERR ] Diagnostic framebuffer unavailable. Halting.\n");
+        halt_forever();
+    }
+    serial_write("[BOOT] HARDWARE DIAGNOSTICS - kernel entered.\n");
+#endif
     diag_boot_enter();
     diag_mark_phase(kDiagPhaseBootEnter, 0);
 
@@ -91,11 +116,15 @@ extern "C" void _start(void) {
     cpp_runtime_init();
     diag_mark_phase(kDiagPhaseCppRuntimeReady, 0);
 
+#if FORTIFY_BOOT_DIAGNOSTICS
+    log_info("Framebuffer console initialized.");
+#else
     if (!console_init()) {
         log_error("Framebuffer console unavailable. Continuing with serial output only.");
     } else {
         log_info("Framebuffer console initialized.");
     }
+#endif
     diag_mark_phase(kDiagPhaseConsoleReady, 0);
 
     log_info("Fortify kernel booted with Limine.");
@@ -110,6 +139,14 @@ extern "C" void _start(void) {
 
     quantum_sim_run_demo();
     log_info("Fortify boot sequence complete.");
+#if FORTIFY_BOOT_DIAGNOSTICS
+    serial_write(xhci_noop_completion_ready() ?
+                 "[BOOT] xHCI No-Op observed; capture earlier ERDP/completion lines.\n" :
+                 "[BOOT] xHCI No-Op NOT observed; Milestone 1 incomplete.\n");
+    serial_write("[BOOT] DIAGNOSTIC STOP before scheduler. Photograph this screen.\n");
+    __asm__ volatile ("cli" : : : "memory");
+    halt_forever();
+#endif
 #if defined(FORTIFY_AP_STRESS)
     log_warn("smp: AP stress mode enabled.");
 #endif

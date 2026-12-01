@@ -92,6 +92,10 @@ void glyph_5x7(uint8_t c, uint8_t *rows) {
         case ':': set_rows(rows, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x00); return;
         case '.': set_rows(rows, 0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x06); return;
         case '-': set_rows(rows, 0x00, 0x00, 0x00, 0x1f, 0x00, 0x00, 0x00); return;
+        case '=': set_rows(rows, 0x00, 0x00, 0x1f, 0x00, 0x1f, 0x00, 0x00); return;
+        case '/': set_rows(rows, 0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10); return;
+        case ';': set_rows(rows, 0x00, 0x04, 0x00, 0x00, 0x04, 0x04, 0x08); return;
+        case '_': set_rows(rows, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1f); return;
         case ' ': return;
         default: set_rows(rows, 0x1f, 0x01, 0x02, 0x04, 0x08, 0x00, 0x08); return;
     }
@@ -116,7 +120,23 @@ void newline_fb(void) {
     g_cursor_x = 0;
     g_cursor_y += kGlyphH * kScale;
     if (g_cursor_y + (kGlyphH * kScale) > g_fb->height) {
+#if FORTIFY_BOOT_DIAGNOSTICS
+        const uint64_t line_height = kGlyphH * kScale;
+        if (g_fb->height < line_height) {
+            g_cursor_y = 0;
+            return;
+        }
+        for (uint64_t y = 0; y < g_fb->height; y++) {
+            uint32_t *row = reinterpret_cast<uint32_t *>(g_fb_base + y * g_fb->pitch);
+            const uint32_t *source = y + line_height < g_fb->height ?
+                reinterpret_cast<const uint32_t *>(g_fb_base + (y + line_height) * g_fb->pitch) : 0;
+            for (uint64_t x = 0; x < g_fb->width; x++)
+                row[x] = source != 0 ? source[x] : g_bg;
+        }
+        g_cursor_y -= line_height;
+#else
         g_cursor_y = 0;
+#endif
     }
 }
 

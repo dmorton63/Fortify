@@ -1,5 +1,6 @@
 #include "fortify/systems/serial/serial.h"
 #include "fortify/systems/boot/boot.h"
+#include "fortify/systems/console/console.h"
 
 #include <stdint.h>
 
@@ -19,6 +20,12 @@ void cpu_pause(void) {
     __asm__ volatile ("pause" : : : "memory");
 }
 
+#ifdef FORTIFY_SERIAL_HOST_TEST
+extern "C" void fortify_serial_test_outb(uint16_t, uint8_t);
+extern "C" uint8_t fortify_serial_test_inb(uint16_t);
+void outb(uint16_t port, uint8_t value) { fortify_serial_test_outb(port, value); }
+uint8_t inb(uint16_t port) { return fortify_serial_test_inb(port); }
+#else
 void outb(uint16_t port, uint8_t value) {
     __asm__ volatile ("outb %0, %1" : : "a"(value), "Nd"(port));
 }
@@ -28,14 +35,31 @@ uint8_t inb(uint16_t port) {
     __asm__ volatile ("inb %1, %0" : "=a"(value) : "Nd"(port));
     return value;
 }
+#endif
 
+#if !FORTIFY_BOOT_DIAGNOSTICS
 bool can_transmit(void) {
     return (inb(kCom1Base + 5) & 0x20) != 0;
 }
+#endif
 
 bool can_receive(void) {
     return (inb(kCom1Base + 5) & 0x01) != 0;
 }
+
+#if FORTIFY_BOOT_DIAGNOSTICS
+bool wait_for_transmit(void) {
+    for (uint32_t i = 0; i < 100000; i++) {
+        const uint8_t status = inb(kCom1Base + 5);
+        if (status == 0xFFU) break;
+        if ((status & 0x20U) != 0) return true;
+        cpu_pause();
+    }
+    __atomic_store_n(&g_serial_ready, false, __ATOMIC_RELEASE);
+    console_write("[WARN] COM1 unavailable or timed out; using screen only.\n");
+    return false;
+}
+#endif
 
 uint64_t writer_slot(void) {
     return boot_current_cpu_index() % kMaxWriters;
@@ -70,10 +94,18 @@ void unlock_writer(uint64_t slot) {
 void write_raw(const char *text) {
     for (uint64_t i = 0; text[i] != '\0'; i++) {
         if (text[i] == '\n') {
+#if FORTIFY_BOOT_DIAGNOSTICS
+            if (!wait_for_transmit()) return;
+#else
             while (!can_transmit()) {}
+#endif
             outb(kCom1Base, '\r');
         }
+#if FORTIFY_BOOT_DIAGNOSTICS
+        if (!wait_for_transmit()) return;
+#else
         while (!can_transmit()) {}
+#endif
         outb(kCom1Base, static_cast<uint8_t>(text[i]));
     }
 }
@@ -112,12 +144,20 @@ void serial_init(void) {
 }
 
 void serial_write(const char *text) {
-    if (!g_serial_ready || text == 0) {
+    if (text == 0) {
         return;
     }
+#if FORTIFY_BOOT_DIAGNOSTICS
+    console_write(text);
+#endif
+    if (!__atomic_load_n(&g_serial_ready, __ATOMIC_ACQUIRE)) return;
 
     const uint64_t slot = writer_slot();
     lock_writer(slot);
+    if (!__atomic_load_n(&g_serial_ready, __ATOMIC_ACQUIRE)) {
+        unlock_writer(slot);
+        return;
+    }
     for (uint64_t i = 0; text[i] != '\0'; i++) {
         append_char(slot, text[i]);
     }
@@ -125,7 +165,7 @@ void serial_write(const char *text) {
 }
 
 bool serial_read_char(char *out) {
-    if (!g_serial_ready || out == 0 || !can_receive()) {
+    if (!__atomic_load_n(&g_serial_ready, __ATOMIC_ACQUIRE) || out == 0 || !can_receive()) {
         return false;
     }
     *out = static_cast<char>(inb(kCom1Base));

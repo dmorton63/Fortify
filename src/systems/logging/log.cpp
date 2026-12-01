@@ -14,7 +14,7 @@ static void write_line(const char *prefix, const char *message, bool display) {
     serial_write(prefix);
     serial_write(message);
     serial_write("\n");
-#if FORTIFY_DISPLAY_LOGS
+#if FORTIFY_DISPLAY_LOGS && !FORTIFY_BOOT_DIAGNOSTICS
     if (display) {
         console_write(prefix);
         console_write(message);

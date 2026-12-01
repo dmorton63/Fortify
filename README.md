@@ -128,6 +128,51 @@ Output:
 
 - `build/fortify-usb.iso`
 
+### Real-hardware boot diagnostics (no serial cable)
+
+If hardware flashes boot text and then goes black, use the separate diagnostic
+image rather than the normal desktop image:
+
+```bash
+make usb-image-diagnostic
+```
+
+Output: `build-diagnostic/fortify-usb.iso`. Write that image to the test USB
+using your usual imaging tool (this erases the selected USB), then select its
+UEFI boot entry. Record the screen from power-on with a phone, or photograph
+the last visible lines.
+
+This opt-in build:
+
+- Enables framebuffer logs early, including raw serial-only xHCI diagnostics.
+- Prints `[BOOT] BEGIN`, `OK`, or `FAILED` around each subsystem, plus xHCI
+  bring-up stages. The last `BEGIN` without `OK` helps locate a hang.
+- Bounds COM1 transmit waits; an absent/unresponsive UART produces an on-screen
+  warning and screen logging continues. Normal builds retain their existing
+  serial behavior.
+- Scrolls framebuffer text and deliberately stops **before starting the
+  scheduler**, so the desktop cannot overwrite the evidence. A final
+  `DIAGNOSTIC STOP` is expected, not a crash; keyboard/serial commands are not
+  serviced in this stopped image.
+
+Capture controller identity, No-Op completion, and ERDP lines if present.
+A reported No-Op alone is not full Milestone 1 hardware acceptance.
+If there is no `[BOOT] HARDWARE DIAGNOSTICS` banner, record whether the monitor
+says **no signal** or stays lit black, and include the last bootloader text.
+Framebuffer failure, an earlier fault, or a firmware/boot problem is still
+possible; a black screen alone does not identify xHCI as the cause.
+
+The kernel's current serial backend is legacy COM1 (`0x3F8`), **38400 baud,
+8N1**, without hardware flow control. A USB-to-serial adapter plugged into the
+test machine is not supported by this backend.
+
+Normal desktop images are still built with `make usb-image`; the diagnostic
+target uses a separate build directory and does not change normal defaults.
+
+Run focused host checks with `make test-boot-diagnostics` (requires a host C++
+compiler with AddressSanitizer/UBSan). These simulate UART failure and exercise
+screen mirroring/scrolling; they do not establish physical-hardware success.
+
 ## Run in QEMU
 
 ```bash

@@ -1,6 +1,7 @@
-.PHONY: all build-kernel build-kernel-stress limine-binaries image image-stress usb-image usb-image-stress run run-share run-stress clean FORCE
+.PHONY: all build-kernel build-kernel-stress limine-binaries image image-stress usb-image usb-image-stress usb-image-diagnostic test-boot-diagnostics run run-share run-stress clean FORCE
 
 CLANG ?= clang++
+HOST_CXX ?= c++
 LD ?= ld.lld
 QEMU ?= qemu-system-x86_64
 QEMU_NET_ENABLE ?= 0
@@ -15,6 +16,7 @@ QEMU_SERIAL_INPUT ?=
 QEMU_SERIAL_INPUT_DELAY ?= 2
 DISPLAY_LOGS ?= 0
 DISPLAY_INFO_LOGS ?= 0
+BOOT_DIAGNOSTICS ?= 0
 FS_MOCK_READER ?= 0
 SHARE_README_BRIDGE ?= 0
 QEMU_SHARE_ENABLE ?= 0
@@ -63,6 +65,7 @@ OBJECTS := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(CPP_SOURCES)) $(patsubst src/%.
 
 CPPFLAGS := -Iinclude -I$(GENERATED_DIR) -DFORTIFY_DISPLAY_LOGS=$(DISPLAY_LOGS) -DFORTIFY_FS_MOCK_READER=$(FS_MOCK_READER) -DFORTIFY_SHARE_README_BRIDGE=$(SHARE_README_BRIDGE) -DFORTIFY_QEMU_SHARE_ENABLE=$(QEMU_SHARE_ENABLE) -DFORTIFY_QEMU_SHARE_TAG=\"$(QEMU_SHARE_TAG)\"
 CPPFLAGS += -DFORTIFY_DISPLAY_INFO_LOGS=$(DISPLAY_INFO_LOGS)
+CPPFLAGS += -DFORTIFY_BOOT_DIAGNOSTICS=$(BOOT_DIAGNOSTICS)
 CXXFLAGS := \
 	-target x86_64-unknown-none \
 	-ffreestanding \
@@ -204,6 +207,7 @@ $(BUILD_CONFIG_STAMP): FORCE
 	printf '%s\n' \
 		"FORTIFY_DISPLAY_LOGS=$(DISPLAY_LOGS)" \
 		"FORTIFY_DISPLAY_INFO_LOGS=$(DISPLAY_INFO_LOGS)" \
+		"FORTIFY_BOOT_DIAGNOSTICS=$(BOOT_DIAGNOSTICS)" \
 		"FORTIFY_FS_MOCK_READER=$(FS_MOCK_READER)" \
 		"FORTIFY_SHARE_README_BRIDGE=$(SHARE_README_BRIDGE)" \
 		"FORTIFY_QEMU_SHARE_ENABLE=$(QEMU_SHARE_ENABLE)" \
@@ -304,6 +308,25 @@ usb-image: image
 usb-image-stress: image-stress
 	@cp "$(ISO_OUT)" "$(USB_ISO_OUT)"
 	@echo "Built USB-bootable stress image: $(USB_ISO_OUT)"
+
+usb-image-diagnostic:
+	@$(MAKE) BUILD_DIR=build-diagnostic LINKER_SCRIPT=build/linker.ld \
+		LIMINE_BINARIES='$(SHARED_LIMINE_BINARIES)' BOOT_DIAGNOSTICS=1 \
+		DISPLAY_LOGS=1 DISPLAY_INFO_LOGS=1 AP_STRESS=0 usb-image
+
+test-boot-diagnostics:
+	@mkdir -p build/tests
+	@set -e; for diagnostic in 0 1; do \
+		$(HOST_CXX) -std=c++17 -Wall -Wextra -Werror -g \
+			-fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude \
+			-DFORTIFY_BOOT_DIAGNOSTICS=$$diagnostic -DFORTIFY_SERIAL_HOST_TEST=1 \
+			-DFORTIFY_DISPLAY_LOGS=1 -DFORTIFY_DISPLAY_INFO_LOGS=1 \
+			tests/boot_diagnostics_test.cpp src/systems/serial/serial.cpp \
+			src/systems/console/console.cpp src/systems/logging/log.cpp \
+			-o build/tests/boot-diagnostics-$$diagnostic; \
+		ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+			build/tests/boot-diagnostics-$$diagnostic; \
+	done
 
 run: image
 	@command -v $(QEMU) >/dev/null 2>&1 || { echo "$(QEMU) is required to run the VM."; exit 1; }
