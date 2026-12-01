@@ -34,6 +34,8 @@ struct xhci_controller {
     uint64_t event_virt;
     uint64_t erst_phys;
     uint64_t erst_virt;
+    uint32_t event_consumer_index;
+    uint8_t event_cycle_state;
 };
 
 struct xhci_trb {
@@ -321,6 +323,8 @@ bool initialize_xhci_controller(xhci_controller *c) {
     if (!alloc_dma_page(&c->command_phys, &c->command_virt)) return false;
     if (!alloc_dma_page(&c->event_phys, &c->event_virt)) return false;
     if (!alloc_dma_page(&c->erst_phys, &c->erst_virt)) return false;
+    c->event_consumer_index = 0;
+    c->event_cycle_state = 1;
 
     const uint32_t hcsparams2 = mmio_read32(c->mmio_virt + 0x08U);
     const uint32_t scratch_low = hcsparams2 & 0x1FU;
@@ -349,7 +353,7 @@ bool initialize_xhci_controller(xhci_controller *c) {
     const uint64_t rt = c->mmio_virt + mmio_read32(c->mmio_virt + 0x18U);
     const uint64_t ir0 = rt + 32U;
     mmio_write32(ir0 + 0x00U, mmio_read32(ir0 + 0x00U) & ~2U);
-    mmio_write32(ir0 + 0x08U, kXhciEventTrbs);
+    mmio_write32(ir0 + 0x08U, 1U);
     mmio_write64(ir0 + 0x10U, c->erst_phys);
     mmio_write64(ir0 + 0x18U, c->event_phys);
 
@@ -390,27 +394,46 @@ bool initialize_xhci_controller(xhci_controller *c) {
     return true;
 }
 
+void advance_event_ring(xhci_controller *c, uint64_t ir0) {
+    c->event_consumer_index++;
+    if (c->event_consumer_index == kXhciEventTrbs) {
+        c->event_consumer_index = 0;
+        c->event_cycle_state ^= 1U;
+    }
+    const uint64_t next_event = c->event_phys +
+                                c->event_consumer_index * sizeof(xhci_trb);
+    mmio_write64(ir0 + 0x18U, next_event | (1ULL << 3U));
+    mmio_write32(ir0, mmio_read32(ir0) | 1U);
+}
+
 bool poll_noop_completion(xhci_controller *c) {
     if (!c->initialized || c->noop_complete) return c->noop_complete;
     volatile xhci_trb *event = reinterpret_cast<volatile xhci_trb *>(c->event_virt);
     const uint64_t rt = c->mmio_virt + mmio_read32(c->mmio_virt + 0x18U);
     const uint64_t ir0 = rt + 32U;
-    for (uint32_t i = 0; i < kXhciEventTrbs; i++) {
-        if ((event[i].control & 1U) == 0) continue;
-        const uint32_t trb_type = (event[i].control >> 10U) & 0x3FU;
+    for (uint32_t i = c->event_consumer_index, processed = 0;
+         processed < kXhciEventTrbs; processed++) {
+        const uint32_t control = event[i].control;
+        if ((control & 1U) != c->event_cycle_state) break;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        const uint32_t trb_type = (control >> 10U) & 0x3FU;
+        const uint64_t parameter = event[i].parameter;
         const uint32_t completion_code = (event[i].status >> 24U) & 0xFFU;
-        if (trb_type != 32U) continue;
-        if (event[i].parameter != c->command_phys) continue;
+        advance_event_ring(c, ir0);
+        i = c->event_consumer_index;
+        if (trb_type != 33U || parameter != c->command_phys) continue;
         if (completion_code != 1U) {
             log_hex("xhci: hardware No-Op completion failure code=", completion_code);
             serial_write("\n");
             return false;
         }
         c->noop_complete = true;
-        mmio_write32(ir0 + 0x00U, mmio_read32(ir0 + 0x00U) | 1U);
+        const uint64_t erdp = (static_cast<uint64_t>(mmio_read32(ir0 + 0x1CU)) << 32U) |
+                              mmio_read32(ir0 + 0x18U);
+        log_hex("xhci: event consumer advanced ERDP=", erdp);
+        serial_write("\n");
         return true;
     }
-    (void)ir0;
     return false;
 }
 
