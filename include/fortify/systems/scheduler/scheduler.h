@@ -33,6 +33,8 @@ uint64_t scheduler_bsp_to_ap_switch_for_cpu(uint64_t cpu_index);
 uint64_t scheduler_ap_worker_threads_provisioned_total(void);
 uint64_t scheduler_ap_pinned_threads_provisioned_total(void);
 uint64_t scheduler_ap_threads_expected_total(void);
+uint64_t scheduler_run_queue_depth_for_cpu(uint64_t cpu_index);
+uint64_t scheduler_run_queue_high_water_for_cpu(uint64_t cpu_index);
 
 uint64_t scheduler_tick_count(void);
 uint64_t scheduler_preempt_count(void);

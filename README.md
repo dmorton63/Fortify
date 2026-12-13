@@ -33,6 +33,7 @@ This is a **real kernel scaffold**, not a mockup:
 - Minimal round-robin scheduler scaffold with timer-driven preemption, split saved-vs-return interrupt-stack-image ownership (dedicated per-thread saved image + materialized iret return slot), explicit post-`iretq` `rsp/ss` resume slots in per-thread stack frames, and BSP worker-thread stack handoff scaffolding (worker context currently parked; timer IRQ stages pending switches and idle-loop thread context drains deferred commits)
   - Optional guarded worker-unpark/entry probes are available in scheduler code for debugging first-worker resume issues (disabled by default for quiet baseline boots and gated behind a single scheduler/interrupt `kForensicsMode` switch).
   - Scheduler CPU ownership now resolves the current CPU via SMP LAPIC-ID mapping instead of a hardcoded CPU0 assumption.
+  - Per-CPU scheduler run queues now supplement round-robin thread selection and expose depth/high-water APIs.
   - AP startup entry now registers each AP as online in scheduler per-CPU state and runs a scheduler-aware AP idle loop (`scheduler_service_deferred_switch` + interruptible `hlt`).
   - AP startup now explicitly loads the kernel IDT on each AP before entering interruptible idle.
   - APs now publish an interruptible-ready handshake counter; BSP delays kick attempts until all APs report ready.

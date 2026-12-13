@@ -123,6 +123,11 @@ struct scheduler_cpu_state {
     uint64_t current_index;
     uint64_t pending_index;
     uint64_t quantum_ticks;
+    uint64_t run_queue[kMaxThreads];
+    uint32_t run_queue_head;
+    uint32_t run_queue_tail;
+    uint32_t run_queue_depth;
+    uint32_t run_queue_high_water;
     interrupt_stack_image last_saved_frame;
 };
 
@@ -1018,14 +1023,54 @@ bool thread_is_ap_owned(uint64_t thread_index) {
     return thread.cpu_pinned && thread.pinned_cpu_index > 0;
 }
 
+bool run_queue_contains(scheduler_cpu_state &cpu, uint64_t thread_index) {
+    for (uint32_t offset = 0; offset < cpu.run_queue_depth; offset++) {
+        const uint32_t slot = (cpu.run_queue_head + offset) % kMaxThreads;
+        if (cpu.run_queue[slot] == thread_index) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool run_queue_enqueue(uint64_t cpu_index, uint64_t thread_index) {
+    if (cpu_index >= kMaxCpus || thread_index >= g_scheduler.thread_count) {
+        return false;
+    }
+    scheduler_cpu_state &cpu = g_cpu[cpu_index];
+    if (run_queue_contains(cpu, thread_index)) {
+        return true;
+    }
+    const uint32_t next_tail = (cpu.run_queue_tail + 1U) % kMaxThreads;
+    if (next_tail == cpu.run_queue_head && cpu.run_queue_depth != 0) {
+        return false;
+    }
+    cpu.run_queue[cpu.run_queue_tail] = thread_index;
+    cpu.run_queue_tail = next_tail;
+    cpu.run_queue_depth++;
+    if (cpu.run_queue_depth > cpu.run_queue_high_water) {
+        cpu.run_queue_high_water = cpu.run_queue_depth;
+    }
+    return true;
+}
+
 uint64_t find_next_runnable_for_cpu(uint64_t start_index, uint64_t cpu_index) {
-    if (g_scheduler.thread_count == 0) {
+    if (cpu_index >= kMaxCpus || g_scheduler.thread_count == 0) {
         return start_index;
     }
-
-    for (uint64_t step = 1; step <= g_scheduler.thread_count; step++) {
-        const uint64_t idx = (start_index + step) % g_scheduler.thread_count;
-        if (thread_runnable_on_cpu(idx, cpu_index)) {
+    scheduler_cpu_state &cpu = g_cpu[cpu_index];
+    const uint32_t depth = cpu.run_queue_depth;
+    for (uint32_t offset = 1; offset <= depth; offset++) {
+        const uint32_t slot = (cpu.run_queue_head + offset) % kMaxThreads;
+        const uint64_t idx = cpu.run_queue[slot];
+        if (idx < g_scheduler.thread_count &&
+            idx != start_index &&
+            thread_runnable_on_cpu(idx, cpu_index)) {
+            return idx;
+        }
+    }
+    for (uint64_t idx = 0; idx < g_scheduler.thread_count; idx++) {
+        if (idx != start_index && thread_runnable_on_cpu(idx, cpu_index)) {
             return idx;
         }
     }
@@ -1461,6 +1506,13 @@ bool scheduler_init(void) {
         g_cpu[i].current_index = 0;
         g_cpu[i].pending_index = 0;
         g_cpu[i].quantum_ticks = 0;
+        g_cpu[i].run_queue_head = 0;
+        g_cpu[i].run_queue_tail = 0;
+        g_cpu[i].run_queue_depth = 0;
+        g_cpu[i].run_queue_high_water = 0;
+        for (uint64_t q = 0; q < kMaxThreads; q++) {
+            g_cpu[i].run_queue[q] = kNoThreadIndex;
+        }
         __atomic_store_n(&g_ipi_preempt_requests_by_cpu[i], 0, __ATOMIC_RELAXED);
         __atomic_store_n(&g_ap_work_dispatch_by_cpu[i], 0, __ATOMIC_RELAXED);
         __atomic_store_n(&g_ap_work_execute_by_cpu[i], 0, __ATOMIC_RELAXED);
@@ -1515,6 +1567,15 @@ bool scheduler_init(void) {
     }
     pin_thread_to_cpu(0, bsp_cpu);
     g_cpu[bsp_cpu].online = true;
+
+    for (uint64_t cpu = 0; cpu < cpu_limit; cpu++) {
+        g_cpu[cpu].online = cpu == bsp_cpu;
+        for (uint64_t thread = 0; thread < g_scheduler.thread_count; thread++) {
+            if (thread_runnable_on_cpu(thread, cpu)) {
+                (void)run_queue_enqueue(cpu, thread);
+            }
+        }
+    }
 
     g_scheduler.ready = true;
     const uint64_t expected_ap_threads = cpu_limit > 0 ? (cpu_limit - 1) : 0;
@@ -2305,6 +2366,20 @@ uint64_t scheduler_stack_owner_index_for_address(uint64_t address) {
         }
     }
     return ~0ULL;
+}
+
+uint64_t scheduler_run_queue_depth_for_cpu(uint64_t cpu_index) {
+    if (!g_scheduler.ready || cpu_index >= kMaxCpus) {
+        return 0;
+    }
+    return g_cpu[cpu_index].run_queue_depth;
+}
+
+uint64_t scheduler_run_queue_high_water_for_cpu(uint64_t cpu_index) {
+    if (!g_scheduler.ready || cpu_index >= kMaxCpus) {
+        return 0;
+    }
+    return g_cpu[cpu_index].run_queue_high_water;
 }
 
 void scheduler_mark_current_cpu_online(void) {
