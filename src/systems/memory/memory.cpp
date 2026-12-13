@@ -10,7 +10,6 @@ constexpr uint64_t kBootstrapPoolBase = 0x01000000;
 constexpr uint64_t kBootstrapPoolPages = 65536; // 256 MiB fallback window.
 constexpr uint64_t kFreedFrameStackCap = 4096;
 constexpr uint64_t kReservedRangeCap = 64;
-constexpr uint64_t kMaxMapEntries = 4096;
 constexpr uint64_t kMaxMemmapEntries = 8192;
 constexpr uint64_t kMaxUsableRanges = 256;
 
@@ -55,17 +54,9 @@ struct pmm_state {
     uint64_t range_count;
 };
 
-struct vmm_mapping {
-    bool present;
-    uint64_t virt_page;
-    uint64_t phys_page;
-    uint64_t flags;
-};
-
 struct vmm_state {
     bool ready;
     uint64_t hhdm_offset;
-    vmm_mapping mappings[kMaxMapEntries];
 };
 
 pmm_state g_pmm = {};
@@ -294,23 +285,6 @@ bool frame_in_bootstrap_window(uint64_t phys_addr) {
            phys_addr < (kBootstrapPoolBase + (kBootstrapPoolPages * kPageSize));
 }
 
-int64_t vmm_find_slot_by_vpage(uint64_t virt_page) {
-    for (uint64_t i = 0; i < kMaxMapEntries; i++) {
-        if (g_vmm.mappings[i].present && g_vmm.mappings[i].virt_page == virt_page) {
-            return static_cast<int64_t>(i);
-        }
-    }
-    return -1;
-}
-
-int64_t vmm_find_free_slot(void) {
-    for (uint64_t i = 0; i < kMaxMapEntries; i++) {
-        if (!g_vmm.mappings[i].present) {
-            return static_cast<int64_t>(i);
-        }
-    }
-    return -1;
-}
 }
 
 bool memory_init(void) {
@@ -408,66 +382,6 @@ bool pmm_reserve_range(uint64_t phys_base, uint64_t length) {
 
 bool vmm_ready(void) {
     return g_vmm.ready;
-}
-
-bool vmm_map_page(uint64_t virt_addr, uint64_t phys_addr, uint64_t flags) {
-    if (!g_vmm.ready || (virt_addr & kPageMask) != 0 || (phys_addr & kPageMask) != 0) {
-        return false;
-    }
-
-    uint64_t vpage = virt_addr / kPageSize;
-    uint64_t ppage = phys_addr / kPageSize;
-
-    int64_t slot = vmm_find_slot_by_vpage(vpage);
-    if (slot >= 0) {
-        g_vmm.mappings[slot].phys_page = ppage;
-        g_vmm.mappings[slot].flags = flags;
-        return true;
-    }
-
-    slot = vmm_find_free_slot();
-    if (slot < 0) {
-        return false;
-    }
-
-    g_vmm.mappings[slot].present = true;
-    g_vmm.mappings[slot].virt_page = vpage;
-    g_vmm.mappings[slot].phys_page = ppage;
-    g_vmm.mappings[slot].flags = flags;
-    return true;
-}
-
-bool vmm_unmap_page(uint64_t virt_addr) {
-    if (!g_vmm.ready || (virt_addr & kPageMask) != 0) {
-        return false;
-    }
-
-    int64_t slot = vmm_find_slot_by_vpage(virt_addr / kPageSize);
-    if (slot < 0) {
-        return false;
-    }
-
-    g_vmm.mappings[slot].present = false;
-    g_vmm.mappings[slot].virt_page = 0;
-    g_vmm.mappings[slot].phys_page = 0;
-    g_vmm.mappings[slot].flags = 0;
-    return true;
-}
-
-bool vmm_translate(uint64_t virt_addr, uint64_t *out_phys_addr) {
-    if (!g_vmm.ready || out_phys_addr == 0) {
-        return false;
-    }
-
-    uint64_t vpage = virt_addr / kPageSize;
-    uint64_t offset = virt_addr & kPageMask;
-    int64_t slot = vmm_find_slot_by_vpage(vpage);
-    if (slot < 0) {
-        return false;
-    }
-
-    *out_phys_addr = (g_vmm.mappings[slot].phys_page * kPageSize) + offset;
-    return true;
 }
 
 uint64_t vmm_hhdm_offset(void) {

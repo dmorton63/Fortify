@@ -99,3 +99,141 @@ bool vmm_map_mmio_page(uint64_t virt_addr, uint64_t phys_addr) {
     invalidate(virt_addr);
     return true;
 }
+
+bool vmm_map_page(uint64_t virt_addr, uint64_t phys_addr, uint64_t flags) {
+    if (!vmm_ready() || !pmm_ready() || vmm_hhdm_offset() == 0 ||
+        (virt_addr & (kPageSize - 1U)) != 0 ||
+        (phys_addr & ~kAddressMask) != 0 ||
+        ((virt_addr >> 47U) != 0 && (virt_addr >> 47U) != 0x1FFFFU)) {
+        return false;
+    }
+    if ((read_cr4() & (1ULL << 12U)) != 0) {
+        log_error("memory: general mapping requires four-level paging.");
+        return false;
+    }
+
+    volatile uint64_t *pml4 = reinterpret_cast<volatile uint64_t *>(
+        vmm_hhdm_offset() + (read_cr3() & kAddressMask));
+    volatile uint64_t *pdpt = nullptr;
+    volatile uint64_t *pd = nullptr;
+    volatile uint64_t *pt = nullptr;
+    if (!next_table(&pml4[(virt_addr >> 39U) & 0x1FFU], 0, &pdpt) ||
+        !next_table(&pdpt[(virt_addr >> 30U) & 0x1FFU], 0x40000000ULL, &pd) ||
+        !next_table(&pd[(virt_addr >> 21U) & 0x1FFU], 0x200000ULL, &pt)) {
+        log_error("memory: unable to allocate or access page tables.");
+        return false;
+    }
+
+    uint64_t leaf_flags = kPresent |
+                          (flags & (kWritable | kUser | kPwt | kPcd | kNx));
+    if ((flags & kHuge) != 0) {
+        leaf_flags &= ~kHuge;
+    }
+    volatile uint64_t *leaf = &pt[(virt_addr >> 12U) & 0x1FFU];
+    *leaf = phys_addr | leaf_flags;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    invalidate(virt_addr);
+    return true;
+}
+
+bool vmm_unmap_page(uint64_t virt_addr) {
+    if (!vmm_ready() || vmm_hhdm_offset() == 0 ||
+        (virt_addr & (kPageSize - 1U)) != 0 ||
+        ((virt_addr >> 47U) != 0 && (virt_addr >> 47U) != 0x1FFFFU)) {
+        return false;
+    }
+    if ((read_cr4() & (1ULL << 12U)) != 0) {
+        log_error("memory: unmapping requires four-level paging.");
+        return false;
+    }
+
+    volatile uint64_t *pml4 = reinterpret_cast<volatile uint64_t *>(
+        vmm_hhdm_offset() + (read_cr3() & kAddressMask));
+    uint64_t pml4e = pml4[(virt_addr >> 39U) & 0x1FFU];
+    if ((pml4e & kPresent) == 0) {
+        return true;
+    }
+    volatile uint64_t *pdpt =
+        reinterpret_cast<volatile uint64_t *>(vmm_hhdm_offset() + (pml4e & kAddressMask));
+    uint64_t pdpte = pdpt[(virt_addr >> 30U) & 0x1FFU];
+    if ((pdpte & kPresent) == 0) {
+        return true;
+    }
+    volatile uint64_t *pd = nullptr;
+    if ((pdpte & kHuge) != 0) {
+        if (!next_table(&pdpt[(virt_addr >> 30U) & 0x1FFU],
+                        0x40000000ULL,
+                        &pd)) {
+            return false;
+        }
+    } else {
+        pd = reinterpret_cast<volatile uint64_t *>(
+            vmm_hhdm_offset() + (pdpte & kAddressMask));
+    }
+    uint64_t pde = pd[(virt_addr >> 21U) & 0x1FFU];
+    if ((pde & kPresent) == 0) {
+        return true;
+    }
+    volatile uint64_t *pt = nullptr;
+    if ((pde & kHuge) != 0) {
+        if (!next_table(&pd[(virt_addr >> 21U) & 0x1FFU],
+                        0x200000ULL,
+                        &pt)) {
+            return false;
+        }
+    } else {
+        pt = reinterpret_cast<volatile uint64_t *>(
+            vmm_hhdm_offset() + (pde & kAddressMask));
+    }
+    pt[(virt_addr >> 12U) & 0x1FFU] = 0;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    invalidate(virt_addr);
+    return true;
+}
+
+bool vmm_translate(uint64_t virt_addr, uint64_t *out_phys_addr) {
+    if (!vmm_ready() || vmm_hhdm_offset() == 0 || out_phys_addr == 0 ||
+        ((virt_addr >> 47U) != 0 && (virt_addr >> 47U) != 0x1FFFFU)) {
+        return false;
+    }
+    if ((read_cr4() & (1ULL << 12U)) != 0) {
+        return false;
+    }
+
+    volatile uint64_t *pml4 = reinterpret_cast<volatile uint64_t *>(
+        vmm_hhdm_offset() + (read_cr3() & kAddressMask));
+    uint64_t pml4e = pml4[(virt_addr >> 39U) & 0x1FFU];
+    if ((pml4e & kPresent) == 0) {
+        return false;
+    }
+    volatile uint64_t *pdpt =
+        reinterpret_cast<volatile uint64_t *>(vmm_hhdm_offset() + (pml4e & kAddressMask));
+    uint64_t pdpte = pdpt[(virt_addr >> 30U) & 0x1FFU];
+    if ((pdpte & kPresent) == 0) {
+        return false;
+    }
+    if ((pdpte & kHuge) != 0) {
+        *out_phys_addr = (pdpte & kAddressMask & ~0x3FFFFFFFULL) +
+                         (virt_addr & 0x3FFFFFFFULL);
+        return true;
+    }
+    volatile uint64_t *pd =
+        reinterpret_cast<volatile uint64_t *>(vmm_hhdm_offset() + (pdpte & kAddressMask));
+    uint64_t pde = pd[(virt_addr >> 21U) & 0x1FFU];
+    if ((pde & kPresent) == 0) {
+        return false;
+    }
+    if ((pde & kHuge) != 0) {
+        *out_phys_addr = (pde & kAddressMask & ~0x1FFFFFULL) +
+                         (virt_addr & 0x1FFFFFULL);
+        return true;
+    }
+    volatile uint64_t *pt =
+        reinterpret_cast<volatile uint64_t *>(vmm_hhdm_offset() + (pde & kAddressMask));
+    uint64_t pte = pt[(virt_addr >> 12U) & 0x1FFU];
+    if ((pte & kPresent) == 0) {
+        return false;
+    }
+    *out_phys_addr = (pte & kAddressMask) + (virt_addr & (kPageSize - 1U));
+    return true;
+}

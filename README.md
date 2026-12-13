@@ -585,7 +585,7 @@ Validated vertical slices:
 - Audio observability + smoke (`audio-*`) validated
 - Webcam observability + smoke (`webcam-*`) validated
 
-1. Wire VMM APIs to real hardware page tables (CR3-backed mappings)
+1. [x] Wire VMM APIs to real hardware page tables (CR3-backed mappings)
 2. Add robust memmap pointer/probe validation to eliminate PMM fallback path
 3. Replace scheduler scaffold with real context switching and per-CPU run queues
 4. Driver model and PCI enumeration

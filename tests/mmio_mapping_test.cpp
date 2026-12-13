@@ -60,6 +60,16 @@ extern "C" void fortify_mmio_test_invalidate(uint64_t virt) { invalidated = virt
 
 int main() {
     reset();
+    assert(vmm_map_page(kVirt, kPhys, 0x3));
+    uint64_t translated = 0;
+    assert(vmm_translate(kVirt + 123, &translated));
+    assert(translated == kPhys + 123);
+    assert(!vmm_translate(kVirt + 0x1000, &translated));
+    assert(vmm_unmap_page(kVirt));
+    assert(!vmm_translate(kVirt, &translated));
+    assert(leaves()[(kVirt >> 12U) & 511] == 0);
+
+    reset();
     assert(vmm_map_mmio_page(kVirt, kPhys));
     check_mapping();
     const uint64_t allocated = next_frame;
@@ -95,6 +105,17 @@ int main() {
     }
 
     reset();
+    tables[0][(kVirt >> 39U) & 511] = 0x1003;
+    tables[1][(kVirt >> 30U) & 511] = 0x2003;
+    tables[2][(kVirt >> 21U) & 511] =
+        (kPhys & ~0x1FFFFFULL) | kNx | 0x83;
+    next_frame = 3;
+    assert(vmm_unmap_page(kVirt));
+    assert(leaves()[(kVirt >> 12U) & 511] == 0);
+    uint64_t translated_huge = 0;
+    assert(!vmm_translate(kVirt, &translated_huge));
+
+    reset();
     allocation_limit = 2;
     assert(!vmm_map_mmio_page(kVirt, kPhys));
     assert(!error.empty() && invalidated == 0);
@@ -112,5 +133,5 @@ int main() {
     assert(!vmm_map_mmio_page(kVirt, kPhys + 1));
     assert(!vmm_map_mmio_page(0x0000800000000000ULL, kPhys));
     assert(next_frame == 1);
-    std::puts("PASS: missing MMIO page, repeated mapping, conflicts, huge-page/PAT preservation, allocation failure, invalid paging/addresses");
+    std::puts("PASS: general VMM map/translate/unmap; missing MMIO page, repeated mapping, conflicts, huge-page/PAT preservation, allocation failure, invalid paging/addresses");
 }
