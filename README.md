@@ -372,6 +372,7 @@ While `make run` is active (`-serial stdio`), you can type runtime commands:
 - `process-wait <pid>` (reap a zombie process)
 - `process-smoke` (spawn, exit, and reap a test process)
 - `renderer-stats` (show active renderer backend and fill/blit/pixel counters)
+- `security-status` (show TPM, secure boot, network, and overall health state)
 - `fs-root-ls [source]` (list FAT32 root entries from source `1` by default; optional source `0..255`)
 - `fs-root-head <name.EXT> [source]` (read up to 256 bytes from a FAT32 root file head and log byte count/checksum)
 - `fs-root-read <name.EXT> [max-bytes] [source]` (read up to 4096 bytes across FAT32 cluster chains and log byte count/checksum)
@@ -419,10 +420,10 @@ Desktop shell implementation checklist (Citadel layout)
   - [x] Add per-surface chrome flags (`borderless`, `minimize`, `maximize`, `close`) to compositor metadata.
   - [x] Default application/document/workspace surfaces to borderless chrome with the three controls only.
   - [x] Keep dashboard/tool surfaces (for `Command Center` / `Input Surface`) non-resizable by policy.
-- [ ] Security-status widget wiring (taskbar right side)
-  - [ ] Add a compact widget model (`tpm`, `secure_boot`, `network`, overall health color).
-  - [ ] Populate initial values from existing runtime health paths and surface them in one compositor status line.
-  - [ ] Add a serial command `security-status` for text-mode verification of widget state.
+- [x] Security-status widget wiring (taskbar right side)
+  - [x] Add a compact widget model (`tpm`, `secure_boot`, `network`, overall health color).
+  - [x] Populate initial values from existing runtime health paths and surface them in one compositor status line.
+  - [x] Add a serial command `security-status` for text-mode verification of widget state.
 - [ ] Validation commands (smoke loop)
   - [x] `surface-ls` shows fixed shell surfaces with region/flag metadata.
   - [ ] `rmsg-smoke` passes after launcher actions and focus transitions.

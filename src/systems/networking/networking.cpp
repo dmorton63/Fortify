@@ -21,6 +21,7 @@ constexpr uint64_t kWebHeadRequestStateDoneErr = 4;
 constexpr uint64_t kWebHeadRequestStateClaimed = 5;
 volatile uint64_t g_cleanup_poll_stride_ticks = 5;
 volatile uint64_t g_cleanup_backlog_trigger = 3;
+volatile bool g_networking_ready = false;
 volatile uint64_t g_ap_deferred_job_total = 0;
 volatile uint64_t g_ap_deferred_job_by_cpu[kMaxCpus] = {};
 volatile uint64_t g_rx_packets_processed_total = 0;
@@ -189,6 +190,7 @@ bool process_web_head_request_for_cpu(uint64_t cpu_index) {
 }
 
 bool networking_init(void) {
+    __atomic_store_n(&g_networking_ready, false, __ATOMIC_RELAXED);
     __atomic_store_n(&g_ap_deferred_job_total, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&g_rx_irq_total, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&g_rx_irq_drop_total, 0, __ATOMIC_RELAXED);
@@ -220,7 +222,12 @@ bool networking_init(void) {
         __atomic_store_n(&g_web_head_requests[i].checksum, 0, __ATOMIC_RELAXED);
     }
     log_info("networking: RX IRQ queue + AP deferred processing ready.");
+    __atomic_store_n(&g_networking_ready, true, __ATOMIC_RELEASE);
     return true;
+}
+
+bool networking_ready(void) {
+    return __atomic_load_n(&g_networking_ready, __ATOMIC_ACQUIRE);
 }
 
 bool webaccess_init(void) {

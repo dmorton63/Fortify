@@ -1,4 +1,4 @@
-.PHONY: all build-kernel build-kernel-stress limine-binaries image image-stress usb-image usb-image-stress usb-image-diagnostic test-boot-diagnostics test-mmio-mapping test-memory-memmap test-pci test-vfs test-process test-renderer run run-share run-stress clean FORCE
+.PHONY: all build-kernel build-kernel-stress limine-binaries image image-stress usb-image usb-image-stress usb-image-diagnostic test-boot-diagnostics test-mmio-mapping test-memory-memmap test-pci test-vfs test-process test-renderer test-security run run-share run-stress clean FORCE
 
 CLANG ?= clang++
 HOST_CXX ?= c++
@@ -356,6 +356,13 @@ test-renderer:
 		-fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude \
 		tests/renderer_test.cpp src/systems/video/renderer.cpp -o build/tests/renderer
 	@ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 build/tests/renderer
+
+test-security:
+	@mkdir -p build/tests
+	@$(HOST_CXX) -std=c++17 -Wall -Wextra -Werror -g \
+		-fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude \
+		tests/security_status_test.cpp src/systems/security/security.cpp -o build/tests/security
+	@ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 build/tests/security
 
 test-boot-diagnostics:
 	@mkdir -p build/tests

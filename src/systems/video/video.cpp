@@ -712,6 +712,18 @@ surface_shell_region focused_shell_region(void) {
     return focused->info.shell_region;
 }
 
+const char *security_status_text(void) {
+    security_status status;
+    status.tpm = false;
+    status.secure_boot = false;
+    status.network = false;
+    status.overall_health = 0;
+    if (!security_status_get(&status)) return "Unknown";
+    if (status.overall_health == 2) return "Secure";
+    if (status.overall_health == 1) return "Degraded";
+    return "At risk";
+}
+
 void draw_taskbar_slot(surface_shell_region region,
                        const char *label,
                        const char *value,
@@ -921,7 +933,7 @@ void draw_compositor_surface_cards(void) {
                       focused_region == surface_shell_region::taskbar_clock);
     draw_taskbar_slot(surface_shell_region::taskbar_system,
                       "System",
-                      "Settings v",
+                      security_status_text(),
                       focused_region == surface_shell_region::taskbar_system);
 }
 

@@ -10,6 +10,35 @@ bool kernel_handle_video_input_runtime_command(const char *command, bool *runtim
     if (command == 0) {
         return false;
     }
+    if (kernel_string_equals(command, "security-status")) {
+        security_status status;
+        status.tpm = false;
+        status.secure_boot = false;
+        status.network = false;
+        status.overall_health = 0;
+        if (!security_status_get(&status)) {
+            serial_write("[WARN] security: status unavailable\n");
+            console_write("[WARN] security: status unavailable\n");
+            return true;
+        }
+        serial_write("[INFO] security: tpm=");
+        serial_write(status.tpm ? "ready" : "missing");
+        serial_write(" secure_boot=");
+        serial_write(status.secure_boot ? "ready" : "off");
+        serial_write(" network=");
+        serial_write(status.network ? "ready" : "offline");
+        serial_write(status.overall_health == 2 ? " health=green\n" :
+                     status.overall_health == 1 ? " health=amber\n" : " health=red\n");
+        console_write("[INFO] security: tpm=");
+        console_write(status.tpm ? "ready" : "missing");
+        console_write(" secure_boot=");
+        console_write(status.secure_boot ? "ready" : "off");
+        console_write(" network=");
+        console_write(status.network ? "ready" : "offline");
+        console_write(status.overall_health == 2 ? " health=green\n" :
+                      status.overall_health == 1 ? " health=amber\n" : " health=red\n");
+        return true;
+    }
     if (kernel_string_equals(command, "renderer-stats")) {
         char fill_hex[19];
         char blit_hex[19];

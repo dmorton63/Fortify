@@ -12,6 +12,13 @@ struct filesystem_root_entry {
     uint32_t size_bytes;
 };
 
+struct security_status {
+    bool tpm;
+    bool secure_boot;
+    bool network;
+    uint8_t overall_health;
+};
+
 enum class surface_type : uint8_t {
     desktop = 0,
     application = 1,
@@ -319,6 +326,7 @@ bool compositor_focus_surface_id(uint64_t surface_id);
 bool compositor_focus_shell_region(surface_shell_region region);
 bool compositor_route_pointer(int32_t delta_x, int32_t delta_y, uint8_t buttons);
 bool networking_init(void);
+bool networking_ready(void);
 bool webaccess_init(void);
 bool webaccess_head_request_submit(const char *target, uint64_t max_bytes, uint64_t *out_request_id);
 bool webaccess_head_request_status(uint64_t request_id,
@@ -384,6 +392,7 @@ uint64_t audio_processed_injected_events_total(void);
 uint64_t audio_batches_total(void);
 bool tpm_init(void);
 bool secureboot_init(void);
+bool security_status_get(security_status *out_status);
 bool quantum_sim_init(void);
 void quantum_sim_run_demo(void);
 
