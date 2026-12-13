@@ -1361,55 +1361,70 @@ uint64_t read_fat32_file_head(const fat32_dir_entry_info &entry,
     if (!entry.valid || entry.is_directory || entry.first_cluster < 2 || !geometry.valid) {
         return 0;
     }
-    const uint64_t bounded_max_read = (max_read > 256) ? 256 : max_read;
-    const uint64_t length = (entry.size < bounded_max_read) ? static_cast<uint64_t>(entry.size) : bounded_max_read;
+    const uint64_t length = (entry.size < max_read) ? static_cast<uint64_t>(entry.size) : max_read;
     if (length == 0) {
         return 0;
     }
 
     const uint64_t cluster_bytes = static_cast<uint64_t>(geometry.bytes_per_sector) *
                                    static_cast<uint64_t>(geometry.sectors_per_cluster);
-    const uint64_t readable = (length < cluster_bytes) ? length : cluster_bytes;
-    if (readable == 0) {
+    if (cluster_bytes == 0 || (out_buffer != 0 && out_buffer_size < length)) {
         return 0;
     }
-    if (out_buffer != 0 && out_buffer_size < readable) {
-        return 0;
-    }
-    uint8_t scratch[256];
+    uint32_t cluster = entry.first_cluster;
     uint64_t copied = 0;
-    const uint32_t cluster_lba_base =
-        geometry.data_start_lba + (entry.first_cluster - 2U) * static_cast<uint32_t>(geometry.sectors_per_cluster);
-    for (uint32_t sector = 0; sector < geometry.sectors_per_cluster && copied < readable; sector++) {
-        uint8_t sector_buf[kBootSectorBytes];
-        if (!filesystem_block_read_sector(source, cluster_lba_base + sector, sector_buf)) {
+    uint64_t checksum = 0;
+    for (uint64_t cluster_index = 0; cluster_index < 65536 && copied < length && cluster >= 2; cluster_index++) {
+        const uint32_t cluster_lba_base =
+            geometry.data_start_lba + (cluster - 2U) * static_cast<uint32_t>(geometry.sectors_per_cluster);
+        for (uint32_t sector = 0;
+             sector < geometry.sectors_per_cluster && copied < length;
+             sector++) {
+            uint8_t sector_buf[kBootSectorBytes];
+            if (!filesystem_block_read_sector(source, cluster_lba_base + sector, sector_buf)) {
+                if (out_checksum != 0) {
+                    *out_checksum = checksum;
+                }
+                return copied;
+            }
+            uint64_t to_copy = length - copied;
+            if (to_copy > kBootSectorBytes) {
+                to_copy = kBootSectorBytes;
+            }
+            for (uint64_t i = 0; i < to_copy; i++) {
+                const uint8_t byte = sector_buf[i];
+                if (out_buffer != 0) {
+                    out_buffer[copied + i] = byte;
+                }
+                checksum += byte;
+            }
+            copied += to_copy;
+        }
+
+        if (copied >= length) {
             break;
         }
-        uint64_t to_copy = readable - copied;
-        if (to_copy > kBootSectorBytes) {
-            to_copy = kBootSectorBytes;
+
+        const uint32_t fat_offset = cluster * 4U;
+        const uint32_t fat_sector = geometry.fat_start_lba + fat_offset / geometry.bytes_per_sector;
+        const uint64_t fat_offset_in_sector = fat_offset % geometry.bytes_per_sector;
+        uint8_t fat_sector_buf[kBootSectorBytes];
+        if (!filesystem_block_read_sector(source, fat_sector, fat_sector_buf)) {
+            break;
         }
-        for (uint64_t i = 0; i < to_copy; i++) {
-            scratch[copied + i] = sector_buf[i];
+        if (fat_offset_in_sector + 4ULL > geometry.bytes_per_sector) {
+            break;
         }
-        copied += to_copy;
-    }
-    if (copied == 0) {
-        return 0;
-    }
-    if (out_buffer != 0) {
-        for (uint64_t i = 0; i < copied; i++) {
-            out_buffer[i] = scratch[i];
+        const uint32_t next = load_le32(fat_sector_buf, fat_offset_in_sector) & 0x0fffffffU;
+        if (next >= 0x0ffffff8U || next < 2U) {
+            break;
         }
-    }
-    uint64_t checksum = 0;
-    for (uint64_t i = 0; i < copied; i++) {
-        checksum += scratch[i];
+        cluster = next;
     }
     if (out_checksum != 0) {
         *out_checksum = checksum;
     }
-    return (checksum == 0 && copied != 0) ? 0 : copied;
+    return copied;
 }
 
 uint8_t to_upper_ascii(uint8_t ch) {

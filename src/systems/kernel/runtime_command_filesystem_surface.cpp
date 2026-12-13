@@ -518,6 +518,75 @@ bool kernel_handle_filesystem_surface_runtime_command(const char *command) {
         console_write("\n");
         return true;
     }
+    if (kernel_string_starts_with(command, "fs-root-read ")) {
+        char name_8dot3[16];
+        char max_bytes_token[16];
+        char source_token[8];
+        uint64_t cursor = 13;
+        uint8_t source = 1;
+        uint64_t max_bytes = 4096;
+        if (!kernel_parse_token(command, cursor, name_8dot3, sizeof(name_8dot3), &cursor)) {
+            serial_write("[WARN] filesystem: serial cmd fs-root-read expects <name.EXT> [max-bytes] [source]\n");
+            console_write("[WARN] filesystem: serial cmd fs-root-read expects <name.EXT> [max-bytes] [source]\n");
+            return true;
+        }
+        if (kernel_parse_token(command, cursor, max_bytes_token, sizeof(max_bytes_token), &cursor)) {
+            if (!kernel_parse_u64_decimal(max_bytes_token, &max_bytes) || max_bytes == 0 || max_bytes > 4096) {
+                serial_write("[WARN] filesystem: serial cmd fs-root-read max-bytes expects 1..4096\n");
+                console_write("[WARN] filesystem: serial cmd fs-root-read max-bytes expects 1..4096\n");
+                return true;
+            }
+        }
+        if (kernel_parse_token(command, cursor, source_token, sizeof(source_token), &cursor)) {
+            if (!kernel_parse_u8_decimal(source_token, &source)) {
+                serial_write("[WARN] filesystem: serial cmd fs-root-read source expects 0..255\n");
+                console_write("[WARN] filesystem: serial cmd fs-root-read source expects 0..255\n");
+                return true;
+            }
+        }
+        char extra_token[4];
+        if (kernel_parse_token(command, cursor, extra_token, sizeof(extra_token), 0)) {
+            serial_write("[WARN] filesystem: serial cmd fs-root-read accepts only <name.EXT> [max-bytes] [source]\n");
+            console_write("[WARN] filesystem: serial cmd fs-root-read accepts only <name.EXT> [max-bytes] [source]\n");
+            return true;
+        }
+
+        uint8_t buffer[4096];
+        uint64_t read_bytes = 0;
+        uint64_t checksum = 0;
+        if (!filesystem_fat32_read_root_file_bytes(source, name_8dot3, buffer,
+                                                   max_bytes, &read_bytes, &checksum)) {
+            serial_write("[WARN] filesystem: serial cmd fs-root-read failed (file/root unavailable)\n");
+            console_write("[WARN] filesystem: serial cmd fs-root-read failed (file/root unavailable)\n");
+            return true;
+        }
+
+        char source_hex[19];
+        char bytes_hex[19];
+        char checksum_hex[19];
+        kernel_format_hex64(source_hex, source);
+        kernel_format_hex64(bytes_hex, read_bytes);
+        kernel_format_hex64(checksum_hex, checksum);
+        serial_write("[INFO] filesystem: serial cmd fs-root-read file=");
+        serial_write(name_8dot3);
+        serial_write(" source=");
+        serial_write(source_hex);
+        serial_write(" bytes=");
+        serial_write(bytes_hex);
+        serial_write(" checksum=");
+        serial_write(checksum_hex);
+        serial_write("\n");
+        console_write("[INFO] filesystem: serial cmd fs-root-read file=");
+        console_write(name_8dot3);
+        console_write(" source=");
+        console_write(source_hex);
+        console_write(" bytes=");
+        console_write(bytes_hex);
+        console_write(" checksum=");
+        console_write(checksum_hex);
+        console_write("\n");
+        return true;
+    }
     if (kernel_string_equals(command, "fs-9p-probe")) {
         filesystem_probe_virtio_9p();
         log_fs_9p_probe_snapshot();
