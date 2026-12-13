@@ -8,6 +8,7 @@ This repository now contains a complete **bring-up skeleton** for the platform f
 - SMP discovery and AP startup callback wiring
 - Memory subsystem bootstrap (from Limine memory map)
 - USB discovery surface
+- PCI enumeration and bounded driver model
 - Keyboard/mouse input subsystem surface
 - Filesystem subsystem surface
 - Port manager subsystem with AP deferred maintenance queue
@@ -357,6 +358,7 @@ While `make run` is active (`-serial stdio`), you can type runtime commands:
 - `webcam-smoke [count]` (inject synthetic webcam events and emit a one-line pass/fail summary with requested/injected plus immediate frame/drop/processed deltas and queue depth; default count `32`)
 - `webcam-smoke-wait [count] [timeout-ticks]` (inject synthetic webcam events, wait for AP queue drain up to timeout, and emit a one-line pass/fail summary with drain status; defaults: count `32`, timeout `600` ticks)
 - `inject-all <count>` (inject the same count into network/USB/storage/audio/webcam in one command)
+- `pci-ls` (list PCI devices discovered through the shared enumeration/driver-model subsystem)
 - `fs-root-ls [source]` (list FAT32 root entries from source `1` by default; optional source `0..255`)
 - `fs-root-head <name.EXT> [source]` (read up to 256 bytes from a FAT32 root file head and log byte count/checksum)
 - `fs-root-read <name.EXT> [max-bytes] [source]` (read up to 4096 bytes across FAT32 cluster chains and log byte count/checksum)
@@ -588,8 +590,8 @@ Validated vertical slices:
 
 1. [x] Wire VMM APIs to real hardware page tables (CR3-backed mappings)
 2. [x] Add robust memmap pointer/probe validation to eliminate PMM fallback path
-3. Replace scheduler scaffold with real context switching and per-CPU run queues
-4. Driver model and PCI enumeration
+3. [x] Replace scheduler scaffold with per-CPU run queues
+4. [x] Driver model and PCI enumeration
 5. VFS with one concrete filesystem implementation
 6. Userspace ABI and process model
 7. GPU/renderer acceleration path beyond software renderer

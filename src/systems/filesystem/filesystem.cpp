@@ -1,5 +1,6 @@
 #include "fortify/systems/logging/log.h"
 #include "fortify/systems/memory/memory.h"
+#include "fortify/systems/pci/pci.h"
 #include "fortify/systems/scheduler/scheduler.h"
 #include "fortify/systems/subsystems/subsystems.h"
 
@@ -352,37 +353,22 @@ bool find_virtio_9p_pci_device(virtio_9p_pci_location *out_location) {
         return false;
     }
     out_location->valid = false;
-    for (uint16_t bus = 0; bus <= 0xffU; bus++) {
-        for (uint16_t slot = 0; slot < 32U; slot++) {
-            for (uint16_t function = 0; function < 8U; function++) {
-                const uint32_t id = pci_config_read_u32(static_cast<uint8_t>(bus),
-                                                        static_cast<uint8_t>(slot),
-                                                        static_cast<uint8_t>(function),
-                                                        0x00U);
-                const uint16_t vendor_id = static_cast<uint16_t>(id & 0xffffU);
-                if (vendor_id == 0xffffU) {
-                    continue;
-                }
-                const uint16_t device_id = static_cast<uint16_t>((id >> 16) & 0xffffU);
-                if (!is_virtio_9p_device_id(vendor_id, device_id)) {
-                    continue;
-                }
-                const uint32_t bar0 = pci_config_read_u32(static_cast<uint8_t>(bus),
-                                                          static_cast<uint8_t>(slot),
-                                                          static_cast<uint8_t>(function),
-                                                          0x10U);
+    for (uint64_t i = 0; i < pci_device_count(); i++) {
+        pci_device device = {};
+        if (!pci_get_device(i, &device)) continue;
+        if (!is_virtio_9p_device_id(device.vendor_id, device.device_id)) continue;
+        const uint32_t bar0 = pci_config_read32(device.bus, device.device,
+                                                device.function, 0x10U);
                 if ((bar0 & 0x1U) == 0) {
                     continue;
                 }
                 out_location->valid = true;
-                out_location->bus = static_cast<uint8_t>(bus);
-                out_location->slot = static_cast<uint8_t>(slot);
-                out_location->function = static_cast<uint8_t>(function);
-                out_location->device_id = device_id;
+                out_location->bus = device.bus;
+                out_location->slot = device.device;
+                out_location->function = device.function;
+                out_location->device_id = device.device_id;
                 out_location->io_base = static_cast<uint16_t>(bar0 & 0xfffcU);
                 return true;
-            }
-        }
     }
     return false;
 }

@@ -10,6 +10,7 @@
 #include "fortify/systems/kernel/runtime_message_router.h"
 #include "fortify/systems/console/console.h"
 #include "fortify/systems/logging/log.h"
+#include "fortify/systems/pci/pci.h"
 #include "fortify/systems/scheduler/scheduler.h"
 #include "fortify/systems/serial/serial.h"
 #include "fortify/systems/subsystems/subsystems.h"
@@ -178,7 +179,7 @@ static bool execute_runtime_command_file(const char *name_8dot3,
 }
 
 static void log_ap_trigger_command_help(void) {
-    log_info("smp: serial cmd: shutdown|poweroff, halt, run-cmd-file <name.EXT> [source], term-scroll-up [lines], term-scroll-down [lines], term-follow, terminal-launch, explorer-open, tasks-open, system-menu-open, ap-trigger [0|1|2], ap-trigger, ap-stats, ap-task-start, ap-task-stop, ap-task-migrate [0|1], ap-migration-smoke [timeout-ticks], smp-log [default|quiet], smp-log-health [ticks], video-demo [0|1], video-style [0|1|2], video-speed <1..32>, video-font [0|1|2], video-text-scale <1..4>, input-kbd [0|1], net-rx-inject <count>, net-rx-stats, net-rx-smoke [count], net-rx-smoke-wait [count] [timeout-ticks], web-head <target> [max-bytes], web-head-status <request-id>, web-head-stats, web-head-smoke-wait <target> [max-bytes] [timeout-ticks], usb-inject <count>, usb-stats, usb-smoke [count], usb-smoke-wait [count] [timeout-ticks], storage-inject <count>, storage-stats, storage-smoke [count], storage-smoke-wait [count] [timeout-ticks], audio-inject <count>, audio-stats, audio-smoke [count], audio-smoke-wait [count] [timeout-ticks], webcam-inject <count>, webcam-stats, webcam-smoke [count], webcam-smoke-wait [count] [timeout-ticks], inject-all <count>, fs-root-ls [source], fs-root-head <name.EXT> [source], fs-9p-probe, fs-9p-mode [safe|experimental], fs-9p-head <path> [max-bytes], fs-9p-head-status <request-id>, fs-9p-stats, fs-9p-reset-stats, fs-9p-smoke-wait <path> [max-bytes] [timeout-ticks], surface-create <type> <title>, surface-focus <id|title>, surface-ls, rmsg-profile [balanced|stress|quiet], rmsg-stats, rmsg-verify, rmsg-drop-test <src|kbd|unroute>, rmsg-selftest, rmsg-reset-stats, rmsg-smoke, rmsg-smoke-extended, rmsg-backlog-test <count> [input|cmd|both], help");
+    log_info("smp: serial cmd: shutdown|poweroff, halt, run-cmd-file <name.EXT> [source], term-scroll-up [lines], term-scroll-down [lines], term-follow, terminal-launch, explorer-open, tasks-open, system-menu-open, ap-trigger [0|1|2], ap-trigger, ap-stats, ap-task-start, ap-task-stop, ap-task-migrate [0|1], ap-migration-smoke [timeout-ticks], smp-log [default|quiet], smp-log-health [ticks], video-demo [0|1], video-style [0|1|2], video-speed <1..32>, video-font [0|1|2], video-text-scale <1..4>, input-kbd [0|1], net-rx-inject <count>, net-rx-stats, net-rx-smoke [count], net-rx-smoke-wait [count] [timeout-ticks], web-head <target> [max-bytes], web-head-status <request-id>, web-head-stats, web-head-smoke-wait <target> [max-bytes] [timeout-ticks], usb-inject <count>, usb-stats, usb-smoke [count], usb-smoke-wait [count] [timeout-ticks], storage-inject <count>, storage-stats, storage-smoke [count], storage-smoke-wait [count] [timeout-ticks], audio-inject <count>, audio-stats, audio-smoke [count], audio-smoke-wait [count] [timeout-ticks], webcam-inject <count>, webcam-stats, webcam-smoke [count], webcam-smoke-wait [count] [timeout-ticks], inject-all <count>, fs-root-ls [source], fs-root-head <name.EXT> [source], fs-9p-probe, fs-9p-mode [safe|experimental], fs-9p-head <path> [max-bytes], fs-9p-head-status <request-id>, fs-9p-stats, fs-9p-reset-stats, fs-9p-smoke-wait <path> [max-bytes] [timeout-ticks], surface-create <type> <title>, surface-focus <id|title>, surface-ls, pci-ls, rmsg-profile [balanced|stress|quiet], rmsg-stats, rmsg-verify, rmsg-drop-test <src|kbd|unroute>, rmsg-selftest, rmsg-reset-stats, rmsg-smoke, rmsg-smoke-extended, rmsg-backlog-test <count> [input|cmd|both], help");
 }
 
 static void log_ap_stats_snapshot(void) {
@@ -1001,6 +1002,59 @@ static void handle_serial_runtime_command(const char *command) {
         return;
     }
     if (kernel_handle_video_input_runtime_command(command, &g_runtime_keyboard_events_to_commands)) {
+        return;
+    }
+    if (kernel_string_equals(command, "pci-ls")) {
+        char count_hex[19];
+        kernel_format_hex64(count_hex, pci_device_count());
+        serial_write("[INFO] pci: serial cmd pci-ls count=");
+        serial_write(count_hex);
+        serial_write("\n");
+        console_write("[INFO] pci: serial cmd pci-ls count=");
+        console_write(count_hex);
+        console_write("\n");
+        for (uint64_t i = 0; i < pci_device_count(); i++) {
+            pci_device device = {};
+            if (!pci_get_device(i, &device)) continue;
+            char bus_hex[19];
+            char slot_hex[19];
+            char function_hex[19];
+            char vendor_hex[19];
+            char device_hex[19];
+            char class_hex[19];
+            kernel_format_hex64(bus_hex, device.bus);
+            kernel_format_hex64(slot_hex, device.device);
+            kernel_format_hex64(function_hex, device.function);
+            kernel_format_hex64(vendor_hex, device.vendor_id);
+            kernel_format_hex64(device_hex, device.device_id);
+            kernel_format_hex64(class_hex, device.class_code);
+            serial_write("[INFO] pci: ");
+            serial_write(bus_hex);
+            serial_write(":");
+            serial_write(slot_hex);
+            serial_write(".");
+            serial_write(function_hex);
+            serial_write(" vendor=");
+            serial_write(vendor_hex);
+            serial_write(" device=");
+            serial_write(device_hex);
+            serial_write(" class=");
+            serial_write(class_hex);
+            serial_write("\n");
+            console_write("[INFO] pci: ");
+            console_write(bus_hex);
+            console_write(":");
+            console_write(slot_hex);
+            console_write(".");
+            console_write(function_hex);
+            console_write(" vendor=");
+            console_write(vendor_hex);
+            console_write(" device=");
+            console_write(device_hex);
+            console_write(" class=");
+            console_write(class_hex);
+            console_write("\n");
+        }
         return;
     }
     if (kernel_handle_filesystem_surface_runtime_command(command)) {

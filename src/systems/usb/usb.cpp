@@ -2,6 +2,7 @@
 #include "fortify/systems/memory/memory.h"
 #include "fortify/systems/scheduler/scheduler.h"
 #include "fortify/systems/kernel/kernel_string.h"
+#include "fortify/systems/pci/pci.h"
 #include "fortify/systems/serial/serial.h"
 #include "fortify/systems/subsystems/subsystems.h"
 
@@ -135,29 +136,26 @@ void diagnostic_stage(const char *stage) {
 
 bool scan_xhci_controller(void) {
     g_xhci_controller_count = 0;
-    for (uint32_t bus = 0; bus < 256 && g_xhci_controller_count < kXhciMaxControllers; bus++) {
-        for (uint32_t device = 0; device < 32 && g_xhci_controller_count < kXhciMaxControllers; device++) {
-            for (uint32_t function = 0; function < 8 && g_xhci_controller_count < kXhciMaxControllers; function++) {
-                const uint32_t vendor_device = pci_read32(static_cast<uint8_t>(bus),
-                                                          static_cast<uint8_t>(device),
-                                                          static_cast<uint8_t>(function), 0);
-                if ((vendor_device & 0xFFFFU) == 0xFFFFU) continue;
-                const uint32_t class_rev = pci_read32(static_cast<uint8_t>(bus),
-                                                      static_cast<uint8_t>(device),
-                                                      static_cast<uint8_t>(function), 8);
-                const uint32_t class_code = class_rev >> 8U;
-                if ((class_code & 0xFFFFFFU) != 0x0C0330U) continue;
-                xhci_controller &c = g_xhci_controllers[g_xhci_controller_count++];
-                c.present = true;
-                c.bus = static_cast<uint8_t>(bus);
-                c.device = static_cast<uint8_t>(device);
-                c.function = static_cast<uint8_t>(function);
-                c.vendor = static_cast<uint16_t>(vendor_device);
-                c.device_id = static_cast<uint16_t>(vendor_device >> 16U);
-            }
-        }
+    for (uint64_t i = 0;
+         i < pci_device_count() && g_xhci_controller_count < kXhciMaxControllers;
+         i++) {
+        pci_device device = {};
+        if (!pci_get_device(i, &device)) continue;
+        if ((device.class_code & 0xffffffU) != 0x0c0330U) continue;
+        xhci_controller &c = g_xhci_controllers[g_xhci_controller_count++];
+        c.present = true;
+        c.bus = device.bus;
+        c.device = device.device;
+        c.function = device.function;
+        c.vendor = device.vendor_id;
+        c.device_id = device.device_id;
     }
     return g_xhci_controller_count != 0;
+}
+
+bool pci_probe_xhci(const pci_device *device) {
+    return device != nullptr &&
+           (device->class_code & 0xffffffU) == 0x0c0330U;
 }
 
 bool configure_bar(xhci_controller *c) {
@@ -484,6 +482,17 @@ bool usb_init(void) {
     if (!pmm_ready() || !vmm_ready()) {
         log_warn("xhci: unavailable because memory subsystem is not ready.");
         return true;
+    }
+    pci_driver xhci_driver = {
+        "xhci",
+        0xffffU,
+        0xffffU,
+        0x0c0330U,
+        0xffffffU,
+        pci_probe_xhci
+    };
+    if (pci_register_driver(&xhci_driver)) {
+        (void)pci_probe_registered_drivers();
     }
     diagnostic_stage("PCI scan");
     if (!scan_xhci_controller()) {

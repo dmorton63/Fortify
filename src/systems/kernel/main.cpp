@@ -7,6 +7,7 @@
 #include "fortify/systems/kernel/kernel_idle_loop.h"
 #include "fortify/systems/kernel/smp_diagnostics.h"
 #include "fortify/systems/logging/log.h"
+#include "fortify/systems/pci/pci.h"
 #include "fortify/systems/scheduler/scheduler.h"
 #include "fortify/systems/serial/serial.h"
 #include "fortify/systems/subsystems/subsystems.h"
@@ -56,6 +57,7 @@ static bool init_subsystems(void) {
     if (!init_subsystem("memory", memory_init)) return false;
     if (!init_subsystem("scheduler", scheduler_init)) return false;
     if (!init_subsystem("smp", smp_init)) return false;
+    if (!init_subsystem("pci", pci_init)) return false;
     if (!init_subsystem("usb", usb_init)) return false;
     if (!init_subsystem("input", input_init)) return false;
     kernel_configure_filesystem_sector_reader_bridge();
