@@ -221,6 +221,17 @@ bool filesystem_fat32_read_root_file_bytes(uint8_t source,
                                            uint64_t max_bytes,
                                            uint64_t *out_bytes,
                                            uint64_t *out_checksum);
+bool filesystem_fat32_list_directory(uint8_t source,
+                                     const char *path,
+                                     filesystem_root_entry *out_entries,
+                                     uint64_t max_entries,
+                                     uint64_t *out_count);
+bool filesystem_fat32_read_file(uint8_t source,
+                                const char *path,
+                                uint8_t *out_buffer,
+                                uint64_t max_bytes,
+                                uint64_t *out_bytes,
+                                uint64_t *out_checksum);
 void filesystem_set_sector_reader(filesystem_sector_reader_t reader);
 bool filesystem_has_sector_reader(void);
 uint64_t filesystem_sector_read_total(void);

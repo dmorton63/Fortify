@@ -359,6 +359,8 @@ While `make run` is active (`-serial stdio`), you can type runtime commands:
 - `fs-root-ls [source]` (list FAT32 root entries from source `1` by default; optional source `0..255`)
 - `fs-root-head <name.EXT> [source]` (read up to 256 bytes from a FAT32 root file head and log byte count/checksum)
 - `fs-root-read <name.EXT> [max-bytes] [source]` (read up to 4096 bytes across FAT32 cluster chains and log byte count/checksum)
+- `fs-list <path> [source]` (list a FAT32 directory, including synthetic subdirectories)
+- `fs-read <path> [max-bytes] [source]` (read a FAT32 file by path and log byte count/checksum)
 - `run-cmd-file <name.EXT> [source]` (execute commands from a root-file script; file read cap 256 bytes and per-line command cap 95 chars)
 - `fs-9p-probe` (re-probe PCI for virtio-9p transport and log device count + last BDF/device id)
 - `fs-9p-mode [safe|experimental]` (show/set share-mode 9p execution mode; default `safe`; `experimental` is currently blocked in share builds by a lock-guard and reports a warning)

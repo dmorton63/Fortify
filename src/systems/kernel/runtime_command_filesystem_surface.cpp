@@ -587,6 +587,128 @@ bool kernel_handle_filesystem_surface_runtime_command(const char *command) {
         console_write("\n");
         return true;
     }
+    if (kernel_string_starts_with(command, "fs-list ")) {
+        char path[128];
+        char source_token[8];
+        uint64_t cursor = 8;
+        uint8_t source = 1;
+        if (!kernel_parse_token(command, cursor, path, sizeof(path), &cursor)) {
+            serial_write("[WARN] filesystem: serial cmd fs-list expects <path> [source]\n");
+            console_write("[WARN] filesystem: serial cmd fs-list expects <path> [source]\n");
+            return true;
+        }
+        if (kernel_parse_token(command, cursor, source_token, sizeof(source_token), &cursor)) {
+            if (!kernel_parse_u8_decimal(source_token, &source)) {
+                serial_write("[WARN] filesystem: serial cmd fs-list source expects 0..255\n");
+                console_write("[WARN] filesystem: serial cmd fs-list source expects 0..255\n");
+                return true;
+            }
+        }
+        char extra_token[4];
+        if (kernel_parse_token(command, cursor, extra_token, sizeof(extra_token), 0)) {
+            serial_write("[WARN] filesystem: serial cmd fs-list accepts only <path> [source]\n");
+            console_write("[WARN] filesystem: serial cmd fs-list accepts only <path> [source]\n");
+            return true;
+        }
+
+        filesystem_root_entry entries[16];
+        uint64_t count = 0;
+        if (!filesystem_fat32_list_directory(source, path, entries, 16, &count)) {
+            serial_write("[WARN] filesystem: serial cmd fs-list failed (path unavailable)\n");
+            console_write("[WARN] filesystem: serial cmd fs-list failed (path unavailable)\n");
+            return true;
+        }
+        char count_hex[19];
+        kernel_format_hex64(count_hex, count);
+        serial_write("[INFO] filesystem: serial cmd fs-list path=");
+        serial_write(path);
+        serial_write(" entries=");
+        serial_write(count_hex);
+        serial_write("\n");
+        console_write("[INFO] filesystem: serial cmd fs-list path=");
+        console_write(path);
+        console_write(" entries=");
+        console_write(count_hex);
+        console_write("\n");
+        for (uint64_t i = 0; i < count; i++) {
+            char size_hex[19];
+            kernel_format_hex64(size_hex, entries[i].size_bytes);
+            serial_write("[INFO] filesystem: ");
+            serial_write(entries[i].name_8dot3);
+            serial_write(entries[i].is_directory ? " type=dir\n" : " type=file size=");
+            if (!entries[i].is_directory) serial_write(size_hex);
+            if (!entries[i].is_directory) serial_write("\n");
+            console_write("[INFO] filesystem: ");
+            console_write(entries[i].name_8dot3);
+            console_write(entries[i].is_directory ? " type=dir\n" : " type=file size=");
+            if (!entries[i].is_directory) console_write(size_hex);
+            if (!entries[i].is_directory) console_write("\n");
+        }
+        return true;
+    }
+    if (kernel_string_starts_with(command, "fs-read ")) {
+        char path[128];
+        char max_bytes_token[16];
+        char source_token[8];
+        uint64_t cursor = 8;
+        uint8_t source = 1;
+        uint64_t max_bytes = 4096;
+        if (!kernel_parse_token(command, cursor, path, sizeof(path), &cursor)) {
+            serial_write("[WARN] filesystem: serial cmd fs-read expects <path> [max-bytes] [source]\n");
+            console_write("[WARN] filesystem: serial cmd fs-read expects <path> [max-bytes] [source]\n");
+            return true;
+        }
+        if (kernel_parse_token(command, cursor, max_bytes_token, sizeof(max_bytes_token), &cursor)) {
+            if (!kernel_parse_u64_decimal(max_bytes_token, &max_bytes) ||
+                max_bytes == 0 || max_bytes > 4096) {
+                serial_write("[WARN] filesystem: serial cmd fs-read max-bytes expects 1..4096\n");
+                console_write("[WARN] filesystem: serial cmd fs-read max-bytes expects 1..4096\n");
+                return true;
+            }
+        }
+        if (kernel_parse_token(command, cursor, source_token, sizeof(source_token), &cursor)) {
+            if (!kernel_parse_u8_decimal(source_token, &source)) {
+                serial_write("[WARN] filesystem: serial cmd fs-read source expects 0..255\n");
+                console_write("[WARN] filesystem: serial cmd fs-read source expects 0..255\n");
+                return true;
+            }
+        }
+        char extra_token[4];
+        if (kernel_parse_token(command, cursor, extra_token, sizeof(extra_token), 0)) {
+            serial_write("[WARN] filesystem: serial cmd fs-read accepts only <path> [max-bytes] [source]\n");
+            console_write("[WARN] filesystem: serial cmd fs-read accepts only <path> [max-bytes] [source]\n");
+            return true;
+        }
+
+        uint8_t buffer[4096];
+        uint64_t read_bytes = 0;
+        uint64_t checksum = 0;
+        if (!filesystem_fat32_read_file(source, path, buffer, max_bytes,
+                                        &read_bytes, &checksum)) {
+            serial_write("[WARN] filesystem: serial cmd fs-read failed (path unavailable)\n");
+            console_write("[WARN] filesystem: serial cmd fs-read failed (path unavailable)\n");
+            return true;
+        }
+        char bytes_hex[19];
+        char checksum_hex[19];
+        kernel_format_hex64(bytes_hex, read_bytes);
+        kernel_format_hex64(checksum_hex, checksum);
+        serial_write("[INFO] filesystem: serial cmd fs-read path=");
+        serial_write(path);
+        serial_write(" bytes=");
+        serial_write(bytes_hex);
+        serial_write(" checksum=");
+        serial_write(checksum_hex);
+        serial_write("\n");
+        console_write("[INFO] filesystem: serial cmd fs-read path=");
+        console_write(path);
+        console_write(" bytes=");
+        console_write(bytes_hex);
+        console_write(" checksum=");
+        console_write(checksum_hex);
+        console_write("\n");
+        return true;
+    }
     if (kernel_string_equals(command, "fs-9p-probe")) {
         filesystem_probe_virtio_9p();
         log_fs_9p_probe_snapshot();

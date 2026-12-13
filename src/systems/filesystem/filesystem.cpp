@@ -1167,7 +1167,8 @@ void clear_bytes(uint8_t *bytes, uint64_t length) {
     }
 }
 
-void set_directory_entry(uint8_t *entry, const char *name11, uint8_t attributes, uint32_t size);
+void set_directory_entry(uint8_t *entry, const char *name11, uint8_t attributes,
+                         uint32_t size, uint32_t first_cluster);
 
 bool synthetic_block_read_sector(uint8_t source, uint32_t lba, uint8_t *out_sector) {
     if (out_sector == 0) {
@@ -1209,15 +1210,22 @@ bool synthetic_block_read_sector(uint8_t source, uint32_t lba, uint8_t *out_sect
     const uint32_t cluster_sector = data_lba % geometry.sectors_per_cluster;
 
     if (cluster == 2 && cluster_sector == 0) {
-        set_directory_entry(out_sector + (0 * kDirectoryEntryBytes), "KERNEL  BIN", 0x20, 1536);
-        set_directory_entry(out_sector + (1 * kDirectoryEntryBytes), "CONFIG  TXT", 0x20, 1024);
-        set_directory_entry(out_sector + (2 * kDirectoryEntryBytes), "ASSETS     ", 0x10, 0);
+        set_directory_entry(out_sector + (0 * kDirectoryEntryBytes), "KERNEL  BIN", 0x20, 1536, 5);
+        set_directory_entry(out_sector + (1 * kDirectoryEntryBytes), "CONFIG  TXT", 0x20, 1024, 4);
+        set_directory_entry(out_sector + (2 * kDirectoryEntryBytes), "ASSETS     ", 0x10, 0, 3);
         if ((source & 1U) != 0) {
-            set_directory_entry(out_sector + (3 * kDirectoryEntryBytes), "README  TXT", 0x20, 640);
+            set_directory_entry(out_sector + (3 * kDirectoryEntryBytes), "README  TXT", 0x20, 640, 5);
             out_sector[4 * kDirectoryEntryBytes] = 0x00;
         } else {
             out_sector[3 * kDirectoryEntryBytes] = 0x00;
         }
+        return true;
+    }
+
+    if (cluster == 3 && cluster_sector == 0) {
+        set_directory_entry(out_sector + (0 * kDirectoryEntryBytes), "HELLO   TXT", 0x20, 512, 5);
+        set_directory_entry(out_sector + (1 * kDirectoryEntryBytes), "NOTES   TXT", 0x20, 256, 5);
+        out_sector[2 * kDirectoryEntryBytes] = 0x00;
         return true;
     }
 
@@ -1260,13 +1268,14 @@ bool filesystem_block_read_sector(uint8_t source, uint32_t lba, uint8_t *out_sec
     return true;
 }
 
-void set_directory_entry(uint8_t *entry, const char *name11, uint8_t attributes, uint32_t size) {
+void set_directory_entry(uint8_t *entry, const char *name11, uint8_t attributes,
+                         uint32_t size, uint32_t first_cluster) {
     for (uint64_t i = 0; i < 11; i++) {
         entry[i] = static_cast<uint8_t>(name11[i]);
     }
     entry[11] = attributes;
     set_le16(entry, 20, 0);
-    set_le16(entry, 26, 3);
+    set_le16(entry, 26, static_cast<uint16_t>(first_cluster));
     set_le32(entry, 28, size);
 }
 
@@ -1557,6 +1566,146 @@ bool load_fat32_root_cluster(uint8_t source,
     return true;
 }
 
+bool load_fat32_cluster_chain(uint8_t source,
+                              const fat32_volume_geometry &geometry,
+                              uint32_t first_cluster,
+                              uint8_t *out_buffer,
+                              uint64_t max_bytes,
+                              uint64_t *out_bytes) {
+    if (out_buffer == 0 || out_bytes == 0 || first_cluster < 2 || !geometry.valid) {
+        return false;
+    }
+    *out_bytes = 0;
+    const uint64_t cluster_bytes =
+        static_cast<uint64_t>(geometry.bytes_per_sector) *
+        static_cast<uint64_t>(geometry.sectors_per_cluster);
+    if (cluster_bytes == 0) {
+        return false;
+    }
+
+    uint32_t cluster = first_cluster;
+    for (uint64_t cluster_index = 0;
+         cluster_index < 65536 && *out_bytes < max_bytes && cluster >= 2;
+         cluster_index++) {
+        const uint32_t cluster_lba =
+            geometry.data_start_lba +
+            (cluster - 2U) * static_cast<uint32_t>(geometry.sectors_per_cluster);
+        for (uint32_t sector = 0;
+             sector < geometry.sectors_per_cluster &&
+             *out_bytes < max_bytes;
+             sector++) {
+            uint8_t sector_buf[kBootSectorBytes];
+            if (!filesystem_block_read_sector(source, cluster_lba + sector, sector_buf)) {
+                return *out_bytes != 0;
+            }
+            uint64_t copy_bytes = kBootSectorBytes;
+            if (copy_bytes > max_bytes - *out_bytes) {
+                copy_bytes = max_bytes - *out_bytes;
+            }
+            for (uint64_t i = 0; i < copy_bytes; i++) {
+                out_buffer[*out_bytes + i] = sector_buf[i];
+            }
+            *out_bytes += copy_bytes;
+        }
+
+        if (*out_bytes >= max_bytes) {
+            break;
+        }
+        const uint32_t fat_offset = cluster * 4U;
+        const uint32_t fat_sector =
+            geometry.fat_start_lba + fat_offset / geometry.bytes_per_sector;
+        const uint64_t fat_offset_in_sector = fat_offset % geometry.bytes_per_sector;
+        uint8_t fat_sector_buf[kBootSectorBytes];
+        if (!filesystem_block_read_sector(source, fat_sector, fat_sector_buf) ||
+            fat_offset_in_sector + 4ULL > geometry.bytes_per_sector) {
+            break;
+        }
+        const uint32_t next = load_le32(fat_sector_buf, fat_offset_in_sector) & 0x0fffffffU;
+        if (next >= 0x0ffffff8U || next < 2U) {
+            break;
+        }
+        cluster = next;
+    }
+    return *out_bytes != 0;
+}
+
+bool resolve_fat32_path_entry(uint8_t source,
+                              const char *path,
+                              fat32_volume_geometry *out_geometry,
+                              fat32_dir_entry_info *out_entry) {
+    if (path == 0 || out_geometry == 0 || out_entry == 0) {
+        return false;
+    }
+    fat32_volume_geometry geometry = {};
+    uint8_t directory[4096];
+    uint64_t directory_bytes = 0;
+    if (!load_fat32_root_cluster(source, &geometry, directory,
+                                  sizeof(directory), &directory_bytes)) {
+        return false;
+    }
+
+    const char *component = path;
+    while (*component == '/') {
+        component++;
+    }
+    if (*component == '\0') {
+        return false;
+    }
+
+    fat32_dir_entry_info entry = {};
+    for (;;) {
+        char name_8dot3[16] = {};
+        uint64_t name_length = 0;
+        while (component[name_length] != '\0' &&
+               component[name_length] != '/' &&
+               name_length + 1 < sizeof(name_8dot3)) {
+            name_8dot3[name_length] = component[name_length];
+            name_length++;
+        }
+        name_8dot3[name_length] = '\0';
+        if (name_length == 0) {
+            return false;
+        }
+
+        char name11[11];
+        if (!normalize_name_8dot3_to_entry11(name_8dot3, name11)) {
+            return false;
+        }
+        entry = find_fat32_root_entry(directory, directory_bytes, name11);
+        if (!entry.valid) {
+            return false;
+        }
+
+        component += name_length;
+        if (*component == '\0') {
+            *out_geometry = geometry;
+            *out_entry = entry;
+            return true;
+        }
+        if (*component != '/') {
+            return false;
+        }
+        component++;
+        while (*component == '/') {
+            component++;
+        }
+        if (*component == '\0') {
+            *out_geometry = geometry;
+            *out_entry = entry;
+            return true;
+        }
+        if (!entry.is_directory) {
+            return false;
+        }
+        directory_bytes = 0;
+        if (!load_fat32_cluster_chain(source, geometry, entry.first_cluster,
+                                      directory, sizeof(directory),
+                                      &directory_bytes)) {
+            return false;
+        }
+    }
+}
+
 void maybe_log_first_seen(filesystem_kind kind) {
     uint64_t kind_bit = 0;
     const char *message = 0;
@@ -1778,6 +1927,88 @@ bool fat32_read_root_file_bytes_impl(uint8_t source,
     return true;
 }
 
+bool fat32_list_directory_impl(uint8_t source,
+                               const char *path,
+                               filesystem_root_entry *out_entries,
+                               uint64_t max_entries,
+                               uint64_t *out_count) {
+    if (out_entries == 0 || out_count == 0 || max_entries == 0) {
+        return false;
+    }
+    *out_count = 0;
+    if (path == 0 || path[0] == '\0' || (path[0] == '/' && path[1] == '\0')) {
+        return fat32_list_root_impl(source, out_entries, max_entries, out_count);
+    }
+
+    fat32_volume_geometry geometry = {};
+    fat32_dir_entry_info directory_entry = {};
+    if (!resolve_fat32_path_entry(source, path, &geometry, &directory_entry) ||
+        !directory_entry.is_directory) {
+        return false;
+    }
+
+    uint8_t directory[4096];
+    uint64_t directory_bytes = 0;
+    if (!load_fat32_cluster_chain(source, geometry, directory_entry.first_cluster,
+                                  directory, sizeof(directory), &directory_bytes)) {
+        return false;
+    }
+
+    const uint64_t entry_count = directory_bytes / kDirectoryEntryBytes;
+    uint64_t out_index = 0;
+    for (uint64_t i = 0; i < entry_count && out_index < max_entries; i++) {
+        const uint8_t *entry = directory + i * kDirectoryEntryBytes;
+        const uint8_t first = entry[0];
+        if (first == 0x00) {
+            break;
+        }
+        if (first == 0xe5) {
+            continue;
+        }
+        const uint8_t attributes = entry[11];
+        if ((attributes & 0x0fU) == 0x0fU) {
+            continue;
+        }
+        format_short_name_from_entry(entry, out_entries[out_index].name_8dot3,
+                                     sizeof(out_entries[out_index].name_8dot3));
+        out_entries[out_index].is_directory = (attributes & 0x10U) != 0;
+        out_entries[out_index].size_bytes = load_le32(entry, 28);
+        out_index++;
+    }
+    *out_count = out_index;
+    return true;
+}
+
+bool fat32_read_file_impl(uint8_t source,
+                          const char *path,
+                          uint8_t *out_buffer,
+                          uint64_t max_bytes,
+                          uint64_t *out_bytes,
+                          uint64_t *out_checksum) {
+    if (path == 0 || out_buffer == 0 || out_bytes == 0 || max_bytes == 0) {
+        return false;
+    }
+    *out_bytes = 0;
+    if (out_checksum != 0) {
+        *out_checksum = 0;
+    }
+
+    fat32_volume_geometry geometry = {};
+    fat32_dir_entry_info entry = {};
+    if (!resolve_fat32_path_entry(source, path, &geometry, &entry) ||
+        entry.is_directory) {
+        return false;
+    }
+    const uint64_t read_bytes =
+        read_fat32_file_head(entry, geometry, source, max_bytes,
+                             out_buffer, max_bytes, out_checksum);
+    if (read_bytes == 0) {
+        return false;
+    }
+    *out_bytes = read_bytes;
+    return true;
+}
+
 bool pick_target_ap(uint64_t *out_cpu) {
     if (out_cpu == 0) {
         return false;
@@ -1866,6 +2097,24 @@ bool filesystem_fat32_read_root_file_bytes(uint8_t source,
                                            uint64_t *out_checksum) {
     return fat32_read_root_file_bytes_impl(
         source, name_8dot3, out_buffer, max_bytes, out_bytes, out_checksum);
+}
+
+bool filesystem_fat32_list_directory(uint8_t source,
+                                     const char *path,
+                                     filesystem_root_entry *out_entries,
+                                     uint64_t max_entries,
+                                     uint64_t *out_count) {
+    return fat32_list_directory_impl(source, path, out_entries, max_entries, out_count);
+}
+
+bool filesystem_fat32_read_file(uint8_t source,
+                                const char *path,
+                                uint8_t *out_buffer,
+                                uint64_t max_bytes,
+                                uint64_t *out_bytes,
+                                uint64_t *out_checksum) {
+    return fat32_read_file_impl(source, path, out_buffer, max_bytes,
+                                out_bytes, out_checksum);
 }
 
 bool filesystem_init(void) {
