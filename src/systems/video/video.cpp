@@ -1,5 +1,6 @@
 #include "fortify/systems/boot/boot.h"
 #include "fortify/systems/logging/log.h"
+#include "fortify/systems/video/renderer.h"
 #include "fortify/systems/subsystems/subsystems.h"
 
 namespace {
@@ -1006,26 +1007,31 @@ void blit_backbuffer_to_frontbuffer(void) {
     if (!g_double_buffer_enabled || g_fb == 0 || g_fb_base == 0 || g_draw_base == 0) {
         return;
     }
-    const uint64_t width = g_fb->width;
-    const uint64_t height = g_fb->height;
-    for (uint64_t y = 0; y < height; y++) {
-        uint32_t *dst = reinterpret_cast<uint32_t *>(g_fb_base + y * g_fb->pitch);
-        const uint32_t *src = reinterpret_cast<const uint32_t *>(g_draw_base + y * g_draw_pitch);
-        for (uint64_t x = 0; x < width; x++) {
-            dst[x] = src[x];
-        }
-    }
+    (void)renderer_blit(
+        reinterpret_cast<uint32_t *>(g_fb_base),
+        g_fb->width,
+        g_fb->height,
+        g_fb->pitch,
+        reinterpret_cast<const uint32_t *>(g_draw_base),
+        g_fb->width,
+        g_fb->height,
+        g_draw_pitch,
+        g_fb->width,
+        g_fb->height);
 }
 
 void fill_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t color) {
-    if (w <= 0 || h <= 0) {
-        return;
-    }
-    for (int32_t yy = 0; yy < h; yy++) {
-        for (int32_t xx = 0; xx < w; xx++) {
-            plot(x + xx, y + yy, color);
-        }
-    }
+    if (g_fb == 0 || g_draw_base == 0) return;
+    (void)renderer_fill_rect(
+        reinterpret_cast<uint32_t *>(g_draw_base),
+        g_fb->width,
+        g_fb->height,
+        g_draw_pitch,
+        x,
+        y,
+        w,
+        h,
+        color);
 }
 
 void draw_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t color) {
@@ -1286,11 +1292,6 @@ bool video_init(void) {
         log_warn("video: double buffering disabled (framebuffer exceeds internal backbuffer limit).");
     }
     log_info("video: framebuffer attached.");
-    return true;
-}
-
-bool renderer_init(void) {
-    log_info("renderer: static desktop shell renderer ready.");
     return true;
 }
 

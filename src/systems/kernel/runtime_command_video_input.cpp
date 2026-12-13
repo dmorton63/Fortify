@@ -3,11 +3,35 @@
 #include "fortify/systems/kernel/kernel_string.h"
 #include "fortify/systems/console/console.h"
 #include "fortify/systems/serial/serial.h"
+#include "fortify/systems/video/renderer.h"
 #include "fortify/systems/subsystems/subsystems.h"
 
 bool kernel_handle_video_input_runtime_command(const char *command, bool *runtime_keyboard_events_to_commands) {
     if (command == 0) {
         return false;
+    }
+    if (kernel_string_equals(command, "renderer-stats")) {
+        char fill_hex[19];
+        char blit_hex[19];
+        char pixels_hex[19];
+        kernel_format_hex64(fill_hex, renderer_fill_operations());
+        kernel_format_hex64(blit_hex, renderer_blit_operations());
+        kernel_format_hex64(pixels_hex, renderer_pixels_processed());
+        serial_write("[INFO] renderer: backend=software fill=");
+        serial_write(fill_hex);
+        serial_write(" blit=");
+        serial_write(blit_hex);
+        serial_write(" pixels=");
+        serial_write(pixels_hex);
+        serial_write("\n");
+        console_write("[INFO] renderer: backend=software fill=");
+        console_write(fill_hex);
+        console_write(" blit=");
+        console_write(blit_hex);
+        console_write(" pixels=");
+        console_write(pixels_hex);
+        console_write("\n");
+        return true;
     }
     if (kernel_string_equals(command, "video-demo")) {
         const bool enabled = video_demo_enabled();

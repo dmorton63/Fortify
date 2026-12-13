@@ -371,6 +371,7 @@ While `make run` is active (`-serial stdio`), you can type runtime commands:
 - `process-exit <pid> [status]` (mark a process zombie)
 - `process-wait <pid>` (reap a zombie process)
 - `process-smoke` (spawn, exit, and reap a test process)
+- `renderer-stats` (show active renderer backend and fill/blit/pixel counters)
 - `fs-root-ls [source]` (list FAT32 root entries from source `1` by default; optional source `0..255`)
 - `fs-root-head <name.EXT> [source]` (read up to 256 bytes from a FAT32 root file head and log byte count/checksum)
 - `fs-root-read <name.EXT> [max-bytes] [source]` (read up to 4096 bytes across FAT32 cluster chains and log byte count/checksum)
@@ -606,7 +607,7 @@ Validated vertical slices:
 4. [x] Driver model and PCI enumeration
 5. [x] VFS with one concrete filesystem implementation
 6. [x] Userspace ABI and process model (process table plus `int 0x80` ABI; ring-3 transition remains future work)
-7. GPU/renderer acceleration path beyond software renderer
+7. [x] GPU/renderer acceleration path beyond software renderer (software raster backend abstraction plus fill/blit telemetry; hardware GPU acceleration remains a future driver)
 
 ## C++ Runtime Policy
 
