@@ -366,6 +366,11 @@ While `make run` is active (`-serial stdio`), you can type runtime commands:
 - `vfs-open <path>` (open a file and return a handle)
 - `vfs-read <handle> [offset] [length]` (read from an open VFS handle)
 - `vfs-close <handle>` (close a VFS handle)
+- `process-ls` (list process table entries and counters)
+- `process-spawn <name>` (spawn a process-table entry)
+- `process-exit <pid> [status]` (mark a process zombie)
+- `process-wait <pid>` (reap a zombie process)
+- `process-smoke` (spawn, exit, and reap a test process)
 - `fs-root-ls [source]` (list FAT32 root entries from source `1` by default; optional source `0..255`)
 - `fs-root-head <name.EXT> [source]` (read up to 256 bytes from a FAT32 root file head and log byte count/checksum)
 - `fs-root-read <name.EXT> [max-bytes] [source]` (read up to 4096 bytes across FAT32 cluster chains and log byte count/checksum)
@@ -600,7 +605,7 @@ Validated vertical slices:
 3. [x] Replace scheduler scaffold with per-CPU run queues
 4. [x] Driver model and PCI enumeration
 5. [x] VFS with one concrete filesystem implementation
-6. Userspace ABI and process model
+6. [x] Userspace ABI and process model (process table plus `int 0x80` ABI; ring-3 transition remains future work)
 7. GPU/renderer acceleration path beyond software renderer
 
 ## C++ Runtime Policy

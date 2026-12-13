@@ -3,6 +3,7 @@
 #include "fortify/systems/logging/log.h"
 #include "fortify/systems/scheduler/scheduler.h"
 #include "fortify/systems/serial/serial.h"
+#include "fortify/systems/process/process.h"
 #include "fortify/systems/subsystems/subsystems.h"
 
 #include <stdint.h>
@@ -118,6 +119,7 @@ extern "C" void isr45(void);
 extern "C" void isr46(void);
 extern "C" void isr47(void);
 extern "C" void isr96(void);
+extern "C" void isr128(void);
 
 void *k_exception_stubs[32] = {
     reinterpret_cast<void *>(isr0), reinterpret_cast<void *>(isr1),
@@ -364,6 +366,10 @@ void pit_init_100hz(void) {
 extern "C" interrupt_frame *interrupts_dispatch(interrupt_frame *ctx, uint64_t entry_rsp) {
     const uint8_t vector = static_cast<uint8_t>(ctx->vector & 0xff);
     const uint8_t kick_vector = smp_ipi_kick_vector();
+    if (vector == 128) {
+        process_syscall(ctx);
+        return ctx;
+    }
     if (vector == kick_vector) {
         smp_note_ipi_kick_interrupt();
         interrupt_frame *next = scheduler_on_ipi_kick(ctx);
@@ -598,6 +604,7 @@ bool interrupts_init(void) {
     if (kick_vector < kIrqBase || kick_vector >= (kIrqBase + 16)) {
         set_gate(kick_vector, reinterpret_cast<void *>(isr96), code_selector, 0x8e);
     }
+    set_gate(128, reinterpret_cast<void *>(isr128), code_selector, 0xee);
 
     idtr table = {};
     table.limit = sizeof(g_idt) - 1;

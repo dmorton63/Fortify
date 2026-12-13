@@ -1,5 +1,6 @@
 #include "fortify/systems/kernel/runtime_commands.h"
 
+#include "fortify/systems/boot/boot.h"
 #include "fortify/systems/kernel/ap_trigger_profile.h"
 #include "fortify/systems/kernel/kernel_idle_observability.h"
 #include "fortify/systems/kernel/kernel_string.h"
@@ -11,6 +12,7 @@
 #include "fortify/systems/console/console.h"
 #include "fortify/systems/logging/log.h"
 #include "fortify/systems/pci/pci.h"
+#include "fortify/systems/process/process.h"
 #include "fortify/systems/scheduler/scheduler.h"
 #include "fortify/systems/serial/serial.h"
 #include "fortify/systems/subsystems/subsystems.h"
@@ -179,7 +181,7 @@ static bool execute_runtime_command_file(const char *name_8dot3,
 }
 
 static void log_ap_trigger_command_help(void) {
-    log_info("smp: serial cmd: shutdown|poweroff, halt, run-cmd-file <name.EXT> [source], term-scroll-up [lines], term-scroll-down [lines], term-follow, terminal-launch, explorer-open, tasks-open, system-menu-open, ap-trigger [0|1|2], ap-trigger, ap-stats, ap-task-start, ap-task-stop, ap-task-migrate [0|1], ap-migration-smoke [timeout-ticks], smp-log [default|quiet], smp-log-health [ticks], video-demo [0|1], video-style [0|1|2], video-speed <1..32>, video-font [0|1|2], video-text-scale <1..4>, input-kbd [0|1], net-rx-inject <count>, net-rx-stats, net-rx-smoke [count], net-rx-smoke-wait [count] [timeout-ticks], web-head <target> [max-bytes], web-head-status <request-id>, web-head-stats, web-head-smoke-wait <target> [max-bytes] [timeout-ticks], usb-inject <count>, usb-stats, usb-smoke [count], usb-smoke-wait [count] [timeout-ticks], storage-inject <count>, storage-stats, storage-smoke [count], storage-smoke-wait [count] [timeout-ticks], audio-inject <count>, audio-stats, audio-smoke [count], audio-smoke-wait [count] [timeout-ticks], webcam-inject <count>, webcam-stats, webcam-smoke [count], webcam-smoke-wait [count] [timeout-ticks], inject-all <count>, fs-root-ls [source], fs-root-head <name.EXT> [source], fs-9p-probe, fs-9p-mode [safe|experimental], fs-9p-head <path> [max-bytes], fs-9p-head-status <request-id>, fs-9p-stats, fs-9p-reset-stats, fs-9p-smoke-wait <path> [max-bytes] [timeout-ticks], surface-create <type> <title>, surface-focus <id|title>, surface-ls, pci-ls, vfs-mount [source], vfs-unmount, vfs-ls <path>, vfs-stat <path>, vfs-open <path>, vfs-read <handle> [offset] [length], vfs-close <handle>, rmsg-profile [balanced|stress|quiet], rmsg-stats, rmsg-verify, rmsg-drop-test <src|kbd|unroute>, rmsg-selftest, rmsg-reset-stats, rmsg-smoke, rmsg-smoke-extended, rmsg-backlog-test <count> [input|cmd|both], help");
+    log_info("smp: serial cmd: shutdown|poweroff, halt, run-cmd-file <name.EXT> [source], term-scroll-up [lines], term-scroll-down [lines], term-follow, terminal-launch, explorer-open, tasks-open, system-menu-open, ap-trigger [0|1|2], ap-trigger, ap-stats, ap-task-start, ap-task-stop, ap-task-migrate [0|1], ap-migration-smoke [timeout-ticks], smp-log [default|quiet], smp-log-health [ticks], video-demo [0|1], video-style [0|1|2], video-speed <1..32>, video-font [0|1|2], video-text-scale <1..4>, input-kbd [0|1], net-rx-inject <count>, net-rx-stats, net-rx-smoke [count], net-rx-smoke-wait [count] [timeout-ticks], web-head <target> [max-bytes], web-head-status <request-id>, web-head-stats, web-head-smoke-wait <target> [max-bytes] [timeout-ticks], usb-inject <count>, usb-stats, usb-smoke [count], usb-smoke-wait [count] [timeout-ticks], storage-inject <count>, storage-stats, storage-smoke [count], storage-smoke-wait [count] [timeout-ticks], audio-inject <count>, audio-stats, audio-smoke <count], audio-smoke-wait [count] [timeout-ticks], webcam-inject <count>, webcam-stats, webcam-smoke [count], webcam-smoke-wait [count] [timeout-ticks], inject-all <count>, fs-root-ls [source], fs-root-head <name.EXT> [source], fs-9p-probe, fs-9p-mode [safe|experimental], fs-9p-head <path> [max-bytes], fs-9p-head-status <request-id>, fs-9p-stats, fs-9p-reset-stats, fs-9p-smoke-wait <path> [max-bytes] [timeout-ticks], surface-create <type> <title>, surface-focus <id|title>, surface-ls, pci-ls, vfs-mount [source], vfs-unmount, vfs-ls <path>, vfs-stat <path>, vfs-open <path>, vfs-read <handle> [offset] [length], vfs-close <handle>, process-ls, process-spawn <name>, process-exit <pid> [status], process-wait <pid>, process-smoke, rmsg-profile [balanced|stress|quiet], rmsg-stats, rmsg-verify, rmsg-drop-test <src|kbd|unroute>, rmsg-selftest, rmsg-reset-stats, rmsg-smoke, rmsg-smoke-extended, rmsg-backlog-test <count> [input|cmd|both], help");
 }
 
 static void log_ap_stats_snapshot(void) {
@@ -1055,6 +1057,131 @@ static void handle_serial_runtime_command(const char *command) {
             console_write(class_hex);
             console_write("\n");
         }
+        return;
+    }
+    if (kernel_string_equals(command, "process-ls")) {
+        char count_hex[19];
+        char spawn_hex[19];
+        char exit_hex[19];
+        kernel_format_hex64(count_hex, process_count());
+        kernel_format_hex64(spawn_hex, process_spawn_total());
+        kernel_format_hex64(exit_hex, process_exit_total());
+        serial_write("[INFO] process: count=");
+        serial_write(count_hex);
+        serial_write(" spawn=");
+        serial_write(spawn_hex);
+        serial_write(" exit=");
+        serial_write(exit_hex);
+        serial_write("\n");
+        console_write("[INFO] process: count=");
+        console_write(count_hex);
+        console_write(" spawn=");
+        console_write(spawn_hex);
+        console_write(" exit=");
+        console_write(exit_hex);
+        console_write("\n");
+        for (uint64_t pid = 1; pid <= 64; pid++) {
+            process_info info;
+            if (!process_get_info(pid, &info)) continue;
+            char pid_hex[19];
+            char cpu_hex[19];
+            char status_hex[19];
+            kernel_format_hex64(pid_hex, info.pid);
+            kernel_format_hex64(cpu_hex, info.cpu_index);
+            kernel_format_hex64(status_hex, info.exit_status);
+            serial_write("[INFO] process: pid=");
+            serial_write(pid_hex);
+            serial_write(" cpu=");
+            serial_write(cpu_hex);
+            serial_write(" state=");
+            serial_write(info.state == process_state::zombie ? "zombie" :
+                         info.state == process_state::running ? "running" :
+                         info.state == process_state::blocked ? "blocked" : "ready");
+            serial_write(" status=");
+            serial_write(status_hex);
+            serial_write("\n");
+        }
+        return;
+    }
+    if (kernel_string_starts_with(command, "process-spawn ")) {
+        char name[32];
+        uint64_t cursor = 15;
+        if (!kernel_parse_token(command, cursor, name, sizeof(name), &cursor)) {
+            serial_write("[WARN] process: serial cmd process-spawn expects <name>\n");
+            console_write("[WARN] process: serial cmd process-spawn expects <name>\n");
+            return;
+        }
+        const uint64_t pid = process_spawn(name, boot_current_cpu_index());
+        char pid_hex[19];
+        kernel_format_hex64(pid_hex, pid);
+        serial_write(pid != 0 ? "[INFO] process: serial cmd process-spawn pid=" :
+                                "[WARN] process: serial cmd process-spawn failed\n");
+        if (pid != 0) serial_write(pid_hex);
+        if (pid != 0) serial_write("\n");
+        console_write(pid != 0 ? "[INFO] process: serial cmd process-spawn pid=" :
+                                 "[WARN] process: serial cmd process-spawn failed\n");
+        if (pid != 0) console_write(pid_hex);
+        if (pid != 0) console_write("\n");
+        return;
+    }
+    if (kernel_string_starts_with(command, "process-exit ")) {
+        uint64_t pid = 0;
+        uint64_t status = 0;
+        char pid_token[16];
+        char status_token[16];
+        uint64_t cursor = 13;
+        if (!kernel_parse_token(command, cursor, pid_token, sizeof(pid_token), &cursor) ||
+            !kernel_parse_u64_decimal(pid_token, &pid)) {
+            serial_write("[WARN] process: serial cmd process-exit expects <pid> [status]\n");
+            console_write("[WARN] process: serial cmd process-exit expects <pid> [status]\n");
+            return;
+        }
+        if (kernel_parse_token(command, cursor, status_token, sizeof(status_token), &cursor) &&
+            !kernel_parse_u64_decimal(status_token, &status)) {
+            serial_write("[WARN] process: serial cmd process-exit status invalid\n");
+            console_write("[WARN] process: serial cmd process-exit status invalid\n");
+            return;
+        }
+        const bool ok = process_exit(pid, status);
+        serial_write(ok ? "[INFO] process: serial cmd process-exit ok\n" :
+                          "[WARN] process: serial cmd process-exit failed\n");
+        console_write(ok ? "[INFO] process: serial cmd process-exit ok\n" :
+                           "[WARN] process: serial cmd process-exit failed\n");
+        return;
+    }
+    if (kernel_string_starts_with(command, "process-wait ")) {
+        uint64_t pid = 0;
+        if (!kernel_parse_u64_decimal(command + 13, &pid) ||
+            pid == 0) {
+            serial_write("[WARN] process: serial cmd process-wait expects <pid>\n");
+            console_write("[WARN] process: serial cmd process-wait expects <pid>\n");
+            return;
+        }
+        uint64_t status = 0;
+        const bool ok = process_wait(pid, &status);
+        char status_hex[19];
+        kernel_format_hex64(status_hex, status);
+        serial_write(ok ? "[INFO] process: serial cmd process-wait status=" :
+                          "[WARN] process: serial cmd process-wait failed\n");
+        if (ok) serial_write(status_hex);
+        if (ok) serial_write("\n");
+        console_write(ok ? "[INFO] process: serial cmd process-wait status=" :
+                           "[WARN] process: serial cmd process-wait failed\n");
+        if (ok) console_write(status_hex);
+        if (ok) console_write("\n");
+        return;
+    }
+    if (kernel_string_equals(command, "process-smoke")) {
+        const uint64_t pid = process_spawn("smoke", 0);
+        const bool exited = pid != 0 && process_exit(pid, 0);
+        uint64_t status = 0;
+        const bool waited = exited && process_wait(pid, &status);
+        serial_write(waited && status == 0 ?
+                     "[INFO] process: smoke pass\n" :
+                     "[WARN] process: smoke failed\n");
+        console_write(waited && status == 0 ?
+                      "[INFO] process: smoke pass\n" :
+                      "[WARN] process: smoke failed\n");
         return;
     }
     if (kernel_handle_filesystem_surface_runtime_command(command)) {
