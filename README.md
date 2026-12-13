@@ -65,7 +65,7 @@ This is a **real kernel scaffold**, not a mockup:
   - BSP heartbeat now logs APIC IPI diagnostics (mode/path/target/ICR/ESR/result) for the latest kick attempt to support delivery-path debugging.
   - AP idle-loop wake counters are tracked and reported by BSP heartbeat to confirm post-kick AP execution activity.
 - Boot-time logging via Limine terminal service
-- Early PMM allocator with guarded memmap-range mode (automatic bootstrap-pool fallback) + framebuffer reservation, and VMM map/unmap/translate API bootstrap
+- Early PMM allocator with validated Limine memmap ranges + framebuffer reservation, and CR3-backed VMM map/unmap/translate APIs
 - GNU Make build that compiles and links the kernel ELF
 - Minimal freestanding C++ runtime layer (`new/delete`, pure-virtual guard, `.init_array` constructors)
 
@@ -586,7 +586,7 @@ Validated vertical slices:
 - Webcam observability + smoke (`webcam-*`) validated
 
 1. [x] Wire VMM APIs to real hardware page tables (CR3-backed mappings)
-2. Add robust memmap pointer/probe validation to eliminate PMM fallback path
+2. [x] Add robust memmap pointer/probe validation to eliminate PMM fallback path
 3. Replace scheduler scaffold with real context switching and per-CPU run queues
 4. Driver model and PCI enumeration
 5. VFS with one concrete filesystem implementation

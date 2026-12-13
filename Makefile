@@ -1,4 +1,4 @@
-.PHONY: all build-kernel build-kernel-stress limine-binaries image image-stress usb-image usb-image-stress usb-image-diagnostic test-boot-diagnostics test-mmio-mapping run run-share run-stress clean FORCE
+.PHONY: all build-kernel build-kernel-stress limine-binaries image image-stress usb-image usb-image-stress usb-image-diagnostic test-boot-diagnostics test-mmio-mapping test-memory-memmap run run-share run-stress clean FORCE
 
 CLANG ?= clang++
 HOST_CXX ?= c++
@@ -321,6 +321,13 @@ test-mmio-mapping:
 		-DFORTIFY_MMIO_HOST_TEST=1 tests/mmio_mapping_test.cpp \
 		src/systems/memory/mmio.cpp -o build/tests/mmio-mapping
 	@ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 build/tests/mmio-mapping
+
+test-memory-memmap:
+	@mkdir -p build/tests
+	@$(HOST_CXX) -std=c++17 -Wall -Wextra -Werror -g \
+		-fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude \
+		tests/memory_memmap_test.cpp src/systems/memory/memory.cpp -o build/tests/memory-memmap
+	@ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 build/tests/memory-memmap
 
 test-boot-diagnostics:
 	@mkdir -p build/tests

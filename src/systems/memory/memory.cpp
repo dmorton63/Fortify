@@ -6,8 +6,6 @@
 namespace {
 constexpr uint64_t kPageSize = 4096;
 constexpr uint64_t kPageMask = kPageSize - 1;
-constexpr uint64_t kBootstrapPoolBase = 0x01000000;
-constexpr uint64_t kBootstrapPoolPages = 65536; // 256 MiB fallback window.
 constexpr uint64_t kFreedFrameStackCap = 4096;
 constexpr uint64_t kReservedRangeCap = 64;
 constexpr uint64_t kMaxMemmapEntries = 8192;
@@ -36,16 +34,9 @@ struct limine_memmap_response_raw {
     uint64_t entries;
 };
 
-enum class pmm_mode {
-    bootstrap_pool,
-    memmap_ranges
-};
-
 struct pmm_state {
     bool ready;
-    pmm_mode mode;
     uint64_t hhdm_offset;
-    uint64_t next_page_index;
     uint64_t freed_frames[kFreedFrameStackCap];
     uint64_t freed_count;
     reserved_range reserved[kReservedRangeCap];
@@ -74,6 +65,30 @@ uint64_t align_up(uint64_t value, uint64_t align) {
     return value + (align - rem);
 }
 
+bool canonical_address(uint64_t addr) {
+    return addr < 0x0000800000000000ULL ||
+           addr >= 0xffff800000000000ULL;
+}
+
+bool normalize_and_validate_pointer(uint64_t addr, uint64_t hhdm_offset,
+                                    uint64_t *out_addr) {
+    if (out_addr == 0 || addr == 0) {
+        return false;
+    }
+    uint64_t normalized = addr;
+    if (normalized < hhdm_offset) {
+        if (hhdm_offset > UINT64_MAX - normalized) {
+            return false;
+        }
+        normalized += hhdm_offset;
+    }
+    if (!canonical_address(normalized)) {
+        return false;
+    }
+    *out_addr = normalized;
+    return true;
+}
+
 bool range_contains(uint64_t addr, const reserved_range &r) {
     return addr >= r.start && addr < r.end;
 }
@@ -87,18 +102,11 @@ bool is_reserved(uint64_t phys_addr) {
     return false;
 }
 
-uint64_t normalize_boot_ptr_addr(uint64_t addr, uint64_t hhdm_offset) {
-    if (addr == 0) {
-        return 0;
-    }
-    if (addr >= hhdm_offset) {
-        return addr;
-    }
-    return addr + hhdm_offset;
-}
-
 bool pmm_add_usable_range(uint64_t base, uint64_t length) {
     if (g_pmm.range_count >= kMaxUsableRanges) {
+        return false;
+    }
+    if (length == 0 || base > UINT64_MAX - length) {
         return false;
     }
 
@@ -122,40 +130,39 @@ bool pmm_add_usable_range(uint64_t base, uint64_t length) {
     return true;
 }
 
-void pmm_reset_bootstrap_mode(void) {
-    g_pmm.mode = pmm_mode::bootstrap_pool;
-    g_pmm.range_count = 0;
-    g_pmm.next_page_index = 0;
-}
-
 bool pmm_init_from_memmap(struct limine_memmap_response *memmap, uint64_t hhdm_offset) {
     limine_memmap_response_raw *raw = reinterpret_cast<limine_memmap_response_raw *>(memmap);
     if (raw == 0 || raw->entry_count == 0 || raw->entry_count > kMaxMemmapEntries) {
         return false;
     }
-
-    uint64_t entries_array_addr = normalize_boot_ptr_addr(raw->entries, hhdm_offset);
-    if (entries_array_addr < hhdm_offset) {
+    if (raw->entry_count > UINT64_MAX / sizeof(uint64_t)) {
+        return false;
+    }
+    uint64_t entries_array_addr = 0;
+    if (!normalize_and_validate_pointer(raw->entries, hhdm_offset, &entries_array_addr)) {
         return false;
     }
 
     uint64_t *entries = reinterpret_cast<uint64_t *>(entries_array_addr);
-    if (entries == 0) {
+    if (entries == 0 || (entries_array_addr & (sizeof(uint64_t) - 1U)) != 0) {
+        return false;
+    }
+    if (raw->entry_count > (UINT64_MAX - entries_array_addr) / sizeof(uint64_t)) {
         return false;
     }
 
     g_pmm.range_count = 0;
     for (uint64_t i = 0; i < raw->entry_count; i++) {
-        uint64_t entry_addr = normalize_boot_ptr_addr(entries[i], hhdm_offset);
-        if (entry_addr < hhdm_offset) {
+        uint64_t entry_addr = 0;
+        if (!normalize_and_validate_pointer(entries[i], hhdm_offset, &entry_addr) ||
+            (entry_addr & (sizeof(uint64_t) - 1U)) != 0) {
+            return false;
+        }
+        if (entry_addr > UINT64_MAX - sizeof(limine_memmap_entry_raw)) {
             return false;
         }
 
         limine_memmap_entry_raw *entry = reinterpret_cast<limine_memmap_entry_raw *>(entry_addr);
-        if (entry == 0) {
-            continue;
-        }
-
         if (entry->type == LIMINE_MEMMAP_USABLE) {
             if (!pmm_add_usable_range(entry->base, entry->length)) {
                 return false;
@@ -167,7 +174,6 @@ bool pmm_init_from_memmap(struct limine_memmap_response *memmap, uint64_t hhdm_o
         return false;
     }
 
-    g_pmm.mode = pmm_mode::memmap_ranges;
     return true;
 }
 
@@ -175,9 +181,15 @@ bool pmm_reserve_range_internal(uint64_t phys_base, uint64_t length) {
     if (length == 0) {
         return true;
     }
+    if (phys_base > UINT64_MAX - length) {
+        return false;
+    }
 
     uint64_t start = align_down(phys_base, kPageSize);
     uint64_t end = align_up(phys_base + length, kPageSize);
+    if (end < start) {
+        return false;
+    }
     if (end <= start) {
         return true;
     }
@@ -186,10 +198,6 @@ bool pmm_reserve_range_internal(uint64_t phys_base, uint64_t length) {
         reserved_range &slot = g_pmm.reserved[g_pmm.reserved_count++];
         slot.start = start;
         slot.end = end;
-    }
-
-    if (g_pmm.mode != pmm_mode::memmap_ranges) {
-        return true;
     }
 
     for (uint64_t i = 0; i < g_pmm.range_count; i++) {
@@ -265,29 +273,19 @@ bool pmm_alloc_from_ranges(uint64_t *out_phys_addr) {
     return false;
 }
 
-bool pmm_alloc_from_bootstrap(uint64_t *out_phys_addr) {
-    while (g_pmm.next_page_index < kBootstrapPoolPages) {
-        uint64_t candidate = kBootstrapPoolBase + (g_pmm.next_page_index * kPageSize);
-        g_pmm.next_page_index++;
-        if (!is_reserved(candidate)) {
-            *out_phys_addr = candidate;
-            return true;
-        }
-    }
-    return false;
-}
 
-bool frame_in_bootstrap_window(uint64_t phys_addr) {
-    if ((phys_addr & kPageMask) != 0) {
-        return false;
-    }
-    return phys_addr >= kBootstrapPoolBase &&
-           phys_addr < (kBootstrapPoolBase + (kBootstrapPoolPages * kPageSize));
-}
 
 }
 
 bool memory_init(void) {
+    g_pmm.ready = false;
+    g_pmm.hhdm_offset = 0;
+    g_pmm.freed_count = 0;
+    g_pmm.reserved_count = 0;
+    g_pmm.range_count = 0;
+    g_vmm.ready = false;
+    g_vmm.hhdm_offset = 0;
+
     struct limine_memmap_response *memmap = boot_memmap_response();
     if (memmap == 0 || memmap->entry_count == 0) {
         log_error("memory: Limine memory map unavailable.");
@@ -309,8 +307,10 @@ bool memory_init(void) {
     g_pmm.ready = true;
 
     if (!pmm_init_from_memmap(memmap, hhdm->offset)) {
-        pmm_reset_bootstrap_mode();
-        log_warn("memory: memmap PMM init failed, using bootstrap frame pool.");
+        g_pmm.ready = false;
+        g_vmm.ready = false;
+        log_error("memory: Limine memory map contains invalid pointers or usable ranges.");
+        return false;
     }
 
     struct limine_framebuffer_response *fb = boot_framebuffer_response();
@@ -321,11 +321,7 @@ bool memory_init(void) {
         pmm_reserve_range_internal(fb_base, fb_len);
     }
 
-    if (g_pmm.mode == pmm_mode::memmap_ranges) {
-        log_info("memory: PMM memmap-range allocator + VMM APIs initialized.");
-    } else {
-        log_info("memory: PMM bootstrap allocator + VMM APIs initialized.");
-    }
+    log_info("memory: PMM memmap-range allocator + VMM APIs initialized.");
     return true;
 }
 
@@ -347,13 +343,7 @@ bool pmm_alloc_frame(uint64_t *out_phys_addr) {
         }
     }
 
-    if (g_pmm.mode == pmm_mode::memmap_ranges) {
-        if (pmm_alloc_from_ranges(out_phys_addr)) {
-            return true;
-        }
-    }
-
-    return pmm_alloc_from_bootstrap(out_phys_addr);
+    return pmm_alloc_from_ranges(out_phys_addr);
 }
 
 bool pmm_free_frame(uint64_t phys_addr) {
@@ -361,7 +351,15 @@ bool pmm_free_frame(uint64_t phys_addr) {
         return false;
     }
 
-    if (!frame_in_bootstrap_window(phys_addr) && g_pmm.mode != pmm_mode::memmap_ranges) {
+    bool in_usable_range = false;
+    for (uint64_t i = 0; i < g_pmm.range_count; i++) {
+        if (phys_addr >= g_pmm.ranges[i].base &&
+            phys_addr < g_pmm.ranges[i].end) {
+            in_usable_range = true;
+            break;
+        }
+    }
+    if (!in_usable_range || is_reserved(phys_addr)) {
         return false;
     }
 
