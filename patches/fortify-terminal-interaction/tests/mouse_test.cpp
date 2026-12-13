@@ -200,7 +200,7 @@ int main() {
         if (dx < -127) dx = -127;
         if (dy > 127) dy = 127;
         if (dy < -127) dy = -127;
-        packet(dx, dy, 0);
+        packet(-dx, -dy, 0);
         input_dispatch_mouse_events();
     }
     assert(g_pointer_visible);
