@@ -359,6 +359,13 @@ While `make run` is active (`-serial stdio`), you can type runtime commands:
 - `webcam-smoke-wait [count] [timeout-ticks]` (inject synthetic webcam events, wait for AP queue drain up to timeout, and emit a one-line pass/fail summary with drain status; defaults: count `32`, timeout `600` ticks)
 - `inject-all <count>` (inject the same count into network/USB/storage/audio/webcam in one command)
 - `pci-ls` (list PCI devices discovered through the shared enumeration/driver-model subsystem)
+- `vfs-mount [source]` (mount the FAT32-backed VFS; default source `1`)
+- `vfs-unmount` (unmount the current VFS)
+- `vfs-ls <path>` (list a VFS directory)
+- `vfs-stat <path>` (show file/directory type and size)
+- `vfs-open <path>` (open a file and return a handle)
+- `vfs-read <handle> [offset] [length]` (read from an open VFS handle)
+- `vfs-close <handle>` (close a VFS handle)
 - `fs-root-ls [source]` (list FAT32 root entries from source `1` by default; optional source `0..255`)
 - `fs-root-head <name.EXT> [source]` (read up to 256 bytes from a FAT32 root file head and log byte count/checksum)
 - `fs-root-read <name.EXT> [max-bytes] [source]` (read up to 4096 bytes across FAT32 cluster chains and log byte count/checksum)
@@ -592,7 +599,7 @@ Validated vertical slices:
 2. [x] Add robust memmap pointer/probe validation to eliminate PMM fallback path
 3. [x] Replace scheduler scaffold with per-CPU run queues
 4. [x] Driver model and PCI enumeration
-5. VFS with one concrete filesystem implementation
+5. [x] VFS with one concrete filesystem implementation
 6. Userspace ABI and process model
 7. GPU/renderer acceleration path beyond software renderer
 

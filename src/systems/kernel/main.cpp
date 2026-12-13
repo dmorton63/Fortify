@@ -8,6 +8,7 @@
 #include "fortify/systems/kernel/smp_diagnostics.h"
 #include "fortify/systems/logging/log.h"
 #include "fortify/systems/pci/pci.h"
+#include "fortify/systems/filesystem/vfs.h"
 #include "fortify/systems/scheduler/scheduler.h"
 #include "fortify/systems/serial/serial.h"
 #include "fortify/systems/subsystems/subsystems.h"
@@ -62,6 +63,7 @@ static bool init_subsystems(void) {
     if (!init_subsystem("input", input_init)) return false;
     kernel_configure_filesystem_sector_reader_bridge();
     if (!init_subsystem("filesystem", filesystem_init)) return false;
+    if (!init_subsystem("vfs", vfs_init)) return false;
     if (!init_subsystem("ports", port_manager_init)) return false;
     if (!init_subsystem("video", video_init)) return false;
     if (!init_subsystem("renderer", renderer_init)) return false;

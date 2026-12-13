@@ -3,6 +3,7 @@
 #include "fortify/systems/kernel/kernel_string.h"
 #include "fortify/systems/console/console.h"
 #include "fortify/systems/serial/serial.h"
+#include "fortify/systems/filesystem/vfs.h"
 #include "fortify/systems/subsystems/subsystems.h"
 
 #ifndef FORTIFY_QEMU_SHARE_TAG
@@ -402,6 +403,187 @@ void log_fs_9p_probe_snapshot(void) {
 bool kernel_handle_filesystem_surface_runtime_command(const char *command) {
     if (command == 0) {
         return false;
+    }
+    if (kernel_string_equals(command, "vfs-mount") || kernel_string_starts_with(command, "vfs-mount ")) {
+        uint8_t source = 1;
+        if (kernel_string_starts_with(command, "vfs-mount ")) {
+            if (!kernel_parse_u8_decimal(command + 10, &source)) {
+                serial_write("[WARN] filesystem: serial cmd vfs-mount source expects 0..255\n");
+                console_write("[WARN] filesystem: serial cmd vfs-mount source expects 0..255\n");
+                return true;
+            }
+        }
+        if (!vfs_mount_fat32(source)) {
+            serial_write("[WARN] filesystem: serial cmd vfs-mount failed\n");
+            console_write("[WARN] filesystem: serial cmd vfs-mount failed\n");
+            return true;
+        }
+        char source_hex[19];
+        kernel_format_hex64(source_hex, vfs_mount_source());
+        serial_write("[INFO] filesystem: serial cmd vfs-mount type=fat32 source=");
+        serial_write(source_hex);
+        serial_write("\n");
+        console_write("[INFO] filesystem: serial cmd vfs-mount type=fat32 source=");
+        console_write(source_hex);
+        console_write("\n");
+        return true;
+    }
+    if (kernel_string_equals(command, "vfs-unmount")) {
+        (void)vfs_unmount();
+        serial_write("[INFO] filesystem: serial cmd vfs-unmount ok\n");
+        console_write("[INFO] filesystem: serial cmd vfs-unmount ok\n");
+        return true;
+    }
+    if (kernel_string_starts_with(command, "vfs-ls ")) {
+        char path[128];
+        uint64_t cursor = 7;
+        if (!kernel_parse_token(command, cursor, path, sizeof(path), &cursor)) {
+            serial_write("[WARN] filesystem: serial cmd vfs-ls expects <path>\n");
+            console_write("[WARN] filesystem: serial cmd vfs-ls expects <path>\n");
+            return true;
+        }
+        filesystem_root_entry entries[16];
+        uint64_t count = 0;
+        if (!vfs_list_directory(path, entries, 16, &count)) {
+            serial_write("[WARN] filesystem: serial cmd vfs-ls failed\n");
+            console_write("[WARN] filesystem: serial cmd vfs-ls failed\n");
+            return true;
+        }
+        char count_hex[19];
+        kernel_format_hex64(count_hex, count);
+        serial_write("[INFO] filesystem: serial cmd vfs-ls path=");
+        serial_write(path);
+        serial_write(" entries=");
+        serial_write(count_hex);
+        serial_write("\n");
+        console_write("[INFO] filesystem: serial cmd vfs-ls path=");
+        console_write(path);
+        console_write(" entries=");
+        console_write(count_hex);
+        console_write("\n");
+        return true;
+    }
+    if (kernel_string_starts_with(command, "vfs-stat ")) {
+        char path[128];
+        uint64_t cursor = 9;
+        if (!kernel_parse_token(command, cursor, path, sizeof(path), &cursor)) {
+            serial_write("[WARN] filesystem: serial cmd vfs-stat expects <path>\n");
+            console_write("[WARN] filesystem: serial cmd vfs-stat expects <path>\n");
+            return true;
+        }
+        vfs_stat stat;
+        stat.type = vfs_node_type::none;
+        stat.size = 0;
+        if (!vfs_stat_path(path, &stat)) {
+            serial_write("[WARN] filesystem: serial cmd vfs-stat failed\n");
+            console_write("[WARN] filesystem: serial cmd vfs-stat failed\n");
+            return true;
+        }
+        char size_hex[19];
+        kernel_format_hex64(size_hex, stat.size);
+        serial_write("[INFO] filesystem: serial cmd vfs-stat path=");
+        serial_write(path);
+        serial_write(stat.type == vfs_node_type::directory ? " type=dir\n" : " type=file size=");
+        if (stat.type == vfs_node_type::file) serial_write(size_hex);
+        if (stat.type == vfs_node_type::file) serial_write("\n");
+        console_write("[INFO] filesystem: serial cmd vfs-stat path=");
+        console_write(path);
+        console_write(stat.type == vfs_node_type::directory ? " type=dir\n" : " type=file size=");
+        if (stat.type == vfs_node_type::file) console_write(size_hex);
+        if (stat.type == vfs_node_type::file) console_write("\n");
+        return true;
+    }
+    if (kernel_string_starts_with(command, "vfs-open ")) {
+        char path[128];
+        uint64_t cursor = 9;
+        if (!kernel_parse_token(command, cursor, path, sizeof(path), &cursor)) {
+            serial_write("[WARN] filesystem: serial cmd vfs-open expects <path>\n");
+            console_write("[WARN] filesystem: serial cmd vfs-open expects <path>\n");
+            return true;
+        }
+        uint64_t handle = 0;
+        if (!vfs_open(path, &handle)) {
+            serial_write("[WARN] filesystem: serial cmd vfs-open failed\n");
+            console_write("[WARN] filesystem: serial cmd vfs-open failed\n");
+            return true;
+        }
+        char handle_hex[19];
+        kernel_format_hex64(handle_hex, handle);
+        serial_write("[INFO] filesystem: serial cmd vfs-open handle=");
+        serial_write(handle_hex);
+        serial_write("\n");
+        console_write("[INFO] filesystem: serial cmd vfs-open handle=");
+        console_write(handle_hex);
+        console_write("\n");
+        return true;
+    }
+    if (kernel_string_starts_with(command, "vfs-read ")) {
+        char handle_token[16];
+        char offset_token[16];
+        char length_token[16];
+        uint64_t cursor = 9;
+        uint64_t handle = 0;
+        uint64_t offset = 0;
+        uint64_t length = 256;
+        if (!kernel_parse_token(command, cursor, handle_token, sizeof(handle_token), &cursor) ||
+            !kernel_parse_u64_decimal(handle_token, &handle)) {
+            serial_write("[WARN] filesystem: serial cmd vfs-read expects <handle> [offset] [length]\n");
+            console_write("[WARN] filesystem: serial cmd vfs-read expects <handle> [offset] [length]\n");
+            return true;
+        }
+        if (kernel_parse_token(command, cursor, offset_token, sizeof(offset_token), &cursor)) {
+            if (!kernel_parse_u64_decimal(offset_token, &offset)) {
+                serial_write("[WARN] filesystem: serial cmd vfs-read offset invalid\n");
+                console_write("[WARN] filesystem: serial cmd vfs-read offset invalid\n");
+                return true;
+            }
+        }
+        if (kernel_parse_token(command, cursor, length_token, sizeof(length_token), &cursor)) {
+            if (!kernel_parse_u64_decimal(length_token, &length) ||
+                length == 0 || length > 4096) {
+                serial_write("[WARN] filesystem: serial cmd vfs-read length expects 1..4096\n");
+                console_write("[WARN] filesystem: serial cmd vfs-read length expects 1..4096\n");
+                return true;
+            }
+        }
+        uint8_t buffer[4096];
+        const uint64_t bytes = vfs_read(handle, offset, buffer, length);
+        char handle_hex[19];
+        char offset_hex[19];
+        char bytes_hex[19];
+        kernel_format_hex64(handle_hex, handle);
+        kernel_format_hex64(offset_hex, offset);
+        kernel_format_hex64(bytes_hex, bytes);
+        serial_write("[INFO] filesystem: serial cmd vfs-read handle=");
+        serial_write(handle_hex);
+        serial_write(" offset=");
+        serial_write(offset_hex);
+        serial_write(" bytes=");
+        serial_write(bytes_hex);
+        serial_write("\n");
+        console_write("[INFO] filesystem: serial cmd vfs-read handle=");
+        console_write(handle_hex);
+        console_write(" offset=");
+        console_write(offset_hex);
+        console_write(" bytes=");
+        console_write(bytes_hex);
+        console_write("\n");
+        return true;
+    }
+    if (kernel_string_starts_with(command, "vfs-close ")) {
+        char handle_token[16];
+        uint64_t cursor = 10;
+        uint64_t handle = 0;
+        if (!kernel_parse_token(command, cursor, handle_token, sizeof(handle_token), &cursor) ||
+            !kernel_parse_u64_decimal(handle_token, &handle) ||
+            !vfs_close(handle)) {
+            serial_write("[WARN] filesystem: serial cmd vfs-close failed\n");
+            console_write("[WARN] filesystem: serial cmd vfs-close failed\n");
+            return true;
+        }
+        serial_write("[INFO] filesystem: serial cmd vfs-close ok\n");
+        console_write("[INFO] filesystem: serial cmd vfs-close ok\n");
+        return true;
     }
     if (handle_shell_launcher_command(command)) {
         return true;

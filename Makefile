@@ -1,4 +1,4 @@
-.PHONY: all build-kernel build-kernel-stress limine-binaries image image-stress usb-image usb-image-stress usb-image-diagnostic test-boot-diagnostics test-mmio-mapping test-memory-memmap test-pci run run-share run-stress clean FORCE
+.PHONY: all build-kernel build-kernel-stress limine-binaries image image-stress usb-image usb-image-stress usb-image-diagnostic test-boot-diagnostics test-mmio-mapping test-memory-memmap test-pci test-vfs run run-share run-stress clean FORCE
 
 CLANG ?= clang++
 HOST_CXX ?= c++
@@ -335,6 +335,13 @@ test-pci:
 		-fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude \
 		-DFORTIFY_PCI_HOST_TEST=1 tests/pci_test.cpp src/systems/pci/pci.cpp -o build/tests/pci
 	@ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 build/tests/pci
+
+test-vfs:
+	@mkdir -p build/tests
+	@$(HOST_CXX) -std=c++17 -Wall -Wextra -Werror -g \
+		-fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude \
+		tests/vfs_test.cpp src/systems/filesystem/vfs.cpp -o build/tests/vfs
+	@ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 build/tests/vfs
 
 test-boot-diagnostics:
 	@mkdir -p build/tests
