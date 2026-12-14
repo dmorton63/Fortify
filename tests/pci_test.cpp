@@ -68,6 +68,10 @@ int main() {
     assert(pci_get_bar(&first, 0, &bar));
     assert(bar.address == 0xfe000000ULL);
     assert(bar.size == 0);
+    assert(pci_probe_bar(&first, 0, &bar));
+    assert(bar.address == 0xfe000000ULL);
+    assert(bar.size == 0x10ULL);
+    assert(pci_config_read32(0, 1, 0, 16) == 0xfe000000U);
 
     pci_driver driver = {
         "test",

@@ -45,6 +45,7 @@ bool pci_get_device(uint64_t index, pci_device *out_device);
 uint32_t pci_config_read32(uint8_t bus, uint8_t device, uint8_t function, uint8_t offset);
 void pci_config_write32(uint8_t bus, uint8_t device, uint8_t function, uint8_t offset, uint32_t value);
 bool pci_get_bar(const pci_device *device, uint8_t index, pci_bar *out_bar);
+bool pci_probe_bar(pci_device *device, uint8_t index, pci_bar *out_bar);
 bool pci_register_driver(const pci_driver *driver);
 uint64_t pci_probe_registered_drivers(void);
 

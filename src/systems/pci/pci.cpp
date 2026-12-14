@@ -172,6 +172,69 @@ bool pci_get_bar(const pci_device *device, uint8_t index, pci_bar *out_bar) {
     return true;
 }
 
+bool pci_probe_bar(pci_device *device, uint8_t index, pci_bar *out_bar) {
+    if (device == 0 || out_bar == 0 || index >= 6) return false;
+    pci_bar *bar = &device->bars[index];
+    if (bar->address == 0 || bar->reserved) return false;
+
+    if (bar->is_io) {
+        const uint8_t offset = static_cast<uint8_t>(0x10U + index * 4U);
+        const uint32_t original = read32(device->bus, device->device,
+                                          device->function, offset);
+        write32(device->bus, device->device, device->function,
+                offset, 0xfffffffcU);
+        const uint32_t mask = read32(device->bus, device->device,
+                                     device->function, offset);
+        write32(device->bus, device->device, device->function,
+                offset, original);
+        const uint32_t aligned = mask & 0xfffffffcU;
+        bar->size = aligned == 0 ? 0 :
+                    static_cast<uint64_t>((~aligned) + 1U);
+        *out_bar = *bar;
+        return bar->size != 0;
+    }
+
+    const uint8_t offset = static_cast<uint8_t>(0x10U + index * 4U);
+    const uint32_t original_low = read32(device->bus, device->device,
+                                         device->function, offset);
+    if (bar->is_64bit && index + 1 < 6) {
+        const uint8_t high_offset = static_cast<uint8_t>(offset + 4U);
+        const uint32_t original_high = read32(device->bus, device->device,
+                                              device->function, high_offset);
+        write32(device->bus, device->device, device->function,
+                offset, 0xffffffffU);
+        write32(device->bus, device->device, device->function,
+                high_offset, 0xffffffffU);
+        const uint32_t low_mask = read32(device->bus, device->device,
+                                         device->function, offset);
+        const uint32_t high_mask = read32(device->bus, device->device,
+                                           device->function, high_offset);
+        write32(device->bus, device->device, device->function,
+                offset, original_low);
+        write32(device->bus, device->device, device->function,
+                high_offset, original_high);
+        const uint64_t mask =
+            (static_cast<uint64_t>(high_mask) << 32U) |
+            (low_mask & 0xfffffff0U);
+        bar->size = mask == 0 ? 0 :
+                    static_cast<uint64_t>((~mask) + 1U);
+        *out_bar = *bar;
+        return bar->size != 0;
+    }
+
+    write32(device->bus, device->device, device->function,
+            offset, 0xffffffffU);
+    const uint32_t mask = read32(device->bus, device->device,
+                                  device->function, offset);
+    write32(device->bus, device->device, device->function,
+            offset, original_low);
+    const uint32_t aligned = mask & 0xfffffff0U;
+    bar->size = aligned == 0 ? 0 :
+                static_cast<uint64_t>((~aligned) + 1U);
+    *out_bar = *bar;
+    return bar->size != 0;
+}
+
 bool pci_register_driver(const pci_driver *driver) {
     if (!g_ready || driver == 0 || driver->probe == 0 ||
         g_driver_count >= kPciMaxDrivers) {

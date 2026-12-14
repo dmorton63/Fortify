@@ -359,6 +359,7 @@ While `make run` is active (`-serial stdio`), you can type runtime commands:
 - `webcam-smoke-wait [count] [timeout-ticks]` (inject synthetic webcam events, wait for AP queue drain up to timeout, and emit a one-line pass/fail summary with drain status; defaults: count `32`, timeout `600` ticks)
 - `inject-all <count>` (inject the same count into network/USB/storage/audio/webcam in one command)
 - `pci-ls` (list PCI devices discovered through the shared enumeration/driver-model subsystem)
+- PCI BAR sizing is opt-in via `pci_probe_bar()`; enumeration itself remains write-free
 - `vfs-mount [source]` (mount the FAT32-backed VFS; default source `1`)
 - `vfs-unmount` (unmount the current VFS)
 - `vfs-ls <path>` (list a VFS directory)
@@ -613,7 +614,6 @@ Validated vertical slices:
 6. [x] Userspace ABI and process model (process table plus `int 0x80` ABI; ring-3 transition remains future work)
 7. [x] GPU/renderer acceleration path beyond software renderer (software raster backend abstraction plus fill/blit telemetry; hardware GPU acceleration remains a future driver)
 8. [ ] VirtIO-GPU hardware cursor transport (device detection and fallback are ready; cursor resource/control queue is next)
-
 ## C++ Runtime Policy
 
 - Exceptions and RTTI are disabled for kernel safety and binary size.
