@@ -791,6 +791,11 @@ static void handle_serial_runtime_command(const char *command) {
         return;
     }
     if (kernel_string_equals(command, "rmsg-smoke")) {
+        const bool launcher_pass =
+            kernel_handle_filesystem_surface_runtime_command("terminal-launch") &&
+            compositor_focus_shell_region(surface_shell_region::taskbar_tasks) &&
+            kernel_handle_filesystem_surface_runtime_command("tasks-open") &&
+            compositor_focus_shell_region(surface_shell_region::taskbar_terminal);
         uint64_t pending_depth = 0;
         if (!runtime_message_router_reset_stats(&pending_depth)) {
             char pending_depth_hex[19];
@@ -818,8 +823,14 @@ static void handle_serial_runtime_command(const char *command) {
         kernel_format_hex64(delta_kbd_hex, delta_kbd);
         kernel_format_hex64(delta_unroute_hex, delta_unroute);
         kernel_format_hex64(delta_total_hex, delta_total);
-        serial_write(selftest_pass ? "[INFO] smp: serial cmd rmsg-smoke pass reset=ok selftest=pass delta(src/kbd/unroute/total)="
-                                   : "[WARN] smp: serial cmd rmsg-smoke fail reset=ok selftest=fail delta(src/kbd/unroute/total)=");
+        const bool pass = launcher_pass && selftest_pass;
+        serial_write(pass ? "[INFO] smp: serial cmd rmsg-smoke pass reset=ok launcher/focus=pass selftest=pass delta(src/kbd/unroute/total)="
+                          : "[WARN] smp: serial cmd rmsg-smoke fail reset=ok launcher/focus=");
+        if (!pass) {
+            serial_write(launcher_pass ? "pass/" : "fail/");
+            serial_write(selftest_pass ? "pass " : "fail ");
+            serial_write("delta(src/kbd/unroute/total)=");
+        }
         serial_write(delta_src_hex);
         serial_write("/");
         serial_write(delta_kbd_hex);
@@ -828,8 +839,13 @@ static void handle_serial_runtime_command(const char *command) {
         serial_write("/");
         serial_write(delta_total_hex);
         serial_write("\n");
-        console_write(selftest_pass ? "[INFO] smp: serial cmd rmsg-smoke pass reset=ok selftest=pass delta(src/kbd/unroute/total)="
-                                    : "[WARN] smp: serial cmd rmsg-smoke fail reset=ok selftest=fail delta(src/kbd/unroute/total)=");
+        console_write(pass ? "[INFO] smp: serial cmd rmsg-smoke pass reset=ok launcher/focus=pass selftest=pass delta(src/kbd/unroute/total)="
+                           : "[WARN] smp: serial cmd rmsg-smoke fail reset=ok launcher/focus=");
+        if (!pass) {
+            console_write(launcher_pass ? "pass/" : "fail/");
+            console_write(selftest_pass ? "pass " : "fail ");
+            console_write("delta(src/kbd/unroute/total)=");
+        }
         console_write(delta_src_hex);
         console_write("/");
         console_write(delta_kbd_hex);

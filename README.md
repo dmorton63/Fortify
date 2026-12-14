@@ -426,8 +426,8 @@ Desktop shell implementation checklist (Citadel layout)
   - [x] Add a serial command `security-status` for text-mode verification of widget state.
 - [ ] Validation commands (smoke loop)
   - [x] `surface-ls` shows fixed shell surfaces with region/flag metadata.
-  - [ ] `rmsg-smoke` passes after launcher actions and focus transitions.
-  - [ ] `smp-log quiet` + `smp-log-health 0` keeps command-driven shell validation readable.
+  - [x] `rmsg-smoke` passes after launcher actions and focus transitions.
+  - [x] `smp-log quiet` + `smp-log-health 0` keeps command-driven shell validation readable.
 
 Runtime-message router validation quick checks:
 
@@ -450,8 +450,8 @@ Runtime-message router validation quick checks:
   - expected immediate log: `reset=ok` (or `reset=blocked pending-depth=<n>` while router messages are still queued)
   - expected counter baseline after success: router queue/drop/flow and route-drop reason counters restart from zero
 - `rmsg-smoke`
-  - expected immediate log: `pass reset=ok selftest=pass delta(src/kbd/unroute/total)=.../1/1/1/3`
-  - expected behavior: one-line health check; fails if reset is blocked or selftest deltas diverge
+  - expected immediate log: `pass reset=ok launcher/focus=pass selftest=pass delta(src/kbd/unroute/total)=.../1/1/1/3`
+  - expected behavior: one-line health check after terminal/tasks launcher and focus transitions; fails if reset is blocked, launcher/focus fails, or selftest deltas diverge
 - `rmsg-smoke-extended`
   - expected immediate log: `pass reset=ok selftest=pass backlog(request/enq input/cmd)=.../.../... delta(src/kbd/unroute/total)=.../1/1/1/3 verify-fail-mask=0x0`
   - expected behavior: one-line reset+selftest+backlog+consistency sanity check using current profile knobs (backlog input payload is synthetic/inert and does not type into `Input Surface`)
