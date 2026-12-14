@@ -375,6 +375,7 @@ While `make run` is active (`-serial stdio`), you can type runtime commands:
 - `process-smoke` (spawn, exit, and reap a test process)
 - `renderer-stats` (show active renderer backend and fill/blit/pixel counters)
 - `cursor-stats` (show cursor backend, VMware SVGA detection, position, visibility, move/update count, packet count, and transport stage)
+- `cursor-validate` (pass/fail hardware ON, visibility, packet/move parity, and position state)
 - `security-status` (show TPM, secure boot, network, and overall health state)
 - `fs-root-ls [source]` (list FAT32 root entries from source `1` by default; optional source `0..255`)
 - `fs-root-head <name.EXT> [source]` (read up to 256 bytes from a FAT32 root file head and log byte count/checksum)
@@ -614,7 +615,7 @@ Validated vertical slices:
 5. [x] VFS with one concrete filesystem implementation
 6. [x] Userspace ABI and process model (process table plus `int 0x80` ABI; ring-3 transition remains future work)
 7. [x] GPU/renderer acceleration path beyond software renderer (software raster backend abstraction plus fill/blit telemetry; hardware GPU acceleration remains a future driver)
-8. [ ] VMware SVGA hardware cursor follow-up (SVGA ID + FIFO + cursor DEFINE + ON/position activation implemented; live mouse image/presentation validation is next)
+8. [x] VMware SVGA hardware cursor follow-up (SVGA ID, FIFO, cursor DEFINE, ON/position activation, live mouse packet/move parity, and hardware ON readback validated)
 ## C++ Runtime Policy
 
 - Exceptions and RTTI are disabled for kernel safety and binary size.

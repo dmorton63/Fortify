@@ -11,6 +11,49 @@ bool kernel_handle_video_input_runtime_command(const char *command, bool *runtim
     if (command == 0) {
         return false;
     }
+    if (kernel_string_equals(command, "cursor-validate")) {
+        const uint64_t packets = input_mouse_packet_total();
+        const uint64_t moves = cursor_move_total();
+        const bool parity = packets == moves;
+        const bool hardware_ok = cursor_hardware_ready() &&
+                                 cursor_hardware_on_readback();
+        const bool pass = parity && hardware_ok && cursor_visible();
+        char packets_hex[19];
+        char moves_hex[19];
+        char x_hex[19];
+        char y_hex[19];
+        kernel_format_hex64(packets_hex, packets);
+        kernel_format_hex64(moves_hex, moves);
+        kernel_format_hex64(x_hex, static_cast<uint64_t>(cursor_x()));
+        kernel_format_hex64(y_hex, static_cast<uint64_t>(cursor_y()));
+        serial_write(pass ?
+                     "[INFO] cursor: validate=pass hardware=1 visible=1 packet/move=" :
+                     "[WARN] cursor: validate=fail ");
+        serial_write(packets_hex);
+        serial_write("/");
+        serial_write(moves_hex);
+        serial_write(" pos=");
+        serial_write(x_hex);
+        serial_write("/");
+        serial_write(y_hex);
+        serial_write(" stage=");
+        serial_write(cursor_transport_stage());
+        serial_write("\n");
+        console_write(pass ?
+                      "[INFO] cursor: validate=pass hardware=1 visible=1 packet/move=" :
+                      "[WARN] cursor: validate=fail ");
+        console_write(packets_hex);
+        console_write("/");
+        console_write(moves_hex);
+        console_write(" pos=");
+        console_write(x_hex);
+        console_write("/");
+        console_write(y_hex);
+        console_write(" stage=");
+        console_write(cursor_transport_stage());
+        console_write("\n");
+        return true;
+    }
     if (kernel_string_equals(command, "cursor-stats")) {
         char x_hex[19];
         char y_hex[19];
