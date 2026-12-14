@@ -20,6 +20,8 @@ bool kernel_handle_video_input_runtime_command(const char *command, bool *runtim
         kernel_format_hex64(y_hex, static_cast<uint64_t>(cursor_y()));
         kernel_format_hex64(moves_hex, cursor_move_total());
         kernel_format_hex64(updates_hex, cursor_update_total());
+        char packets_hex[19];
+        kernel_format_hex64(packets_hex, input_mouse_packet_total());
         serial_write(cursor_hardware_ready() ?
                      "[INFO] cursor: active=vmware-svga " :
                      cursor_hardware_available() ?
@@ -37,6 +39,8 @@ bool kernel_handle_video_input_runtime_command(const char *command, bool *runtim
         serial_write(updates_hex);
         serial_write(" stage=");
         serial_write(cursor_transport_stage());
+        serial_write(" packets=");
+        serial_write(packets_hex);
         serial_write("\n");
         console_write(cursor_hardware_ready() ?
                       "[INFO] cursor: active=vmware-svga " :
@@ -55,6 +59,8 @@ bool kernel_handle_video_input_runtime_command(const char *command, bool *runtim
         console_write(updates_hex);
         console_write(" stage=");
         console_write(cursor_transport_stage());
+        console_write(" packets=");
+        console_write(packets_hex);
         console_write("\n");
         return true;
     }

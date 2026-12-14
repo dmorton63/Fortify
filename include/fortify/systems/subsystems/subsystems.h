@@ -172,6 +172,7 @@ bool input_read_mouse_message(mouse_message *out_message);
 void input_dispatch_mouse_events(void);
 bool input_mouse_available(void);
 uint64_t input_mouse_drop_total(void);
+uint64_t input_mouse_packet_total(void);
 void input_on_keyboard_irq(void);
 bool input_read_char(char *out_char);
 bool input_read_message(input_message *out_message);

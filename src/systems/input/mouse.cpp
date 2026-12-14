@@ -22,6 +22,7 @@ uint8_t g_mouse_packet[3] = {};
 uint8_t g_mouse_packet_length = 0;
 uint8_t g_mouse_delivered_buttons = 0;
 uint64_t g_mouse_sequence = 0;
+uint64_t g_mouse_packet_total = 0;
 uint64_t g_mouse_latest_state = 0; // sequence << 8 | buttons
 uint64_t g_mouse_delivered_sequence = 0;
 
@@ -100,6 +101,7 @@ bool send_mouse_command(uint8_t command) {
 }
 
 void enqueue_packet() {
+    __atomic_fetch_add(&g_mouse_packet_total, 1, __ATOMIC_RELAXED);
     mouse_message message = {};
     message.buttons = g_mouse_packet[0] & 7U;
     // An overflowing motion packet still carries valid button state.
@@ -132,6 +134,7 @@ bool input_mouse_init(void) {
     g_mouse_packet_length = 0;
     g_mouse_delivered_buttons = 0;
     g_mouse_sequence = g_mouse_latest_state = g_mouse_delivered_sequence = 0;
+    g_mouse_packet_total = 0;
     const uint8_t slave_mask = mouse_inb(0xA1);
     uint8_t config = 0;
     bool have_config = false;
@@ -231,4 +234,8 @@ bool input_mouse_available(void) {
 
 uint64_t input_mouse_drop_total(void) {
     return __atomic_load_n(&g_mouse_drops, __ATOMIC_RELAXED);
+}
+
+uint64_t input_mouse_packet_total(void) {
+    return __atomic_load_n(&g_mouse_packet_total, __ATOMIC_RELAXED);
 }
