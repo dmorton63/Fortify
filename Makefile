@@ -13,7 +13,7 @@ QEMU_EXIT_DEVICE_FLAGS_ENABLED := -device isa-debug-exit,iobase=0xf4,iosize=0x04
 QEMU_EXIT_DEVICE_FLAGS_DISABLED :=
 QEMU_DISPLAY_FLAGS ?= -display sdl,show-cursor=off
 QEMU_GPU_ENABLE ?= 0
-QEMU_GPU_FLAGS_ENABLED := -device virtio-gpu-pci
+QEMU_GPU_FLAGS_ENABLED := -device virtio-gpu-pci,disable-modern=on
 QEMU_GPU_FLAGS_DISABLED :=
 QEMU_EXTRA_FLAGS ?=
 QEMU_SERIAL_INPUT ?=

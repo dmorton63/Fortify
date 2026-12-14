@@ -16,6 +16,14 @@ extern "C" uint32_t fortify_pci_test_read32(uint8_t bus, uint8_t device,
 }
 extern "C" void fortify_pci_test_write32(uint8_t, uint8_t, uint8_t, uint8_t, uint32_t) {}
 void log_info(const char *) {}
+void serial_write(const char *) {}
+bool pmm_ready(void) { return false; }
+bool vmm_ready(void) { return false; }
+bool vmm_map_mmio_page(uint64_t, uint64_t) { return false; }
+bool pmm_alloc_frame(uint64_t *) { return false; }
+bool pmm_free_frame(uint64_t) { return false; }
+uint64_t vmm_hhdm_offset(void) { return 0; }
+uint64_t timer_ticks(void) { return 0; }
 
 int main() {
     assert(pci_init());

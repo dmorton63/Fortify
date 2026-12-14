@@ -15,10 +15,14 @@ bool kernel_handle_video_input_runtime_command(const char *command, bool *runtim
         char x_hex[19];
         char y_hex[19];
         char moves_hex[19];
+        char updates_hex[19];
         kernel_format_hex64(x_hex, static_cast<uint64_t>(cursor_x()));
         kernel_format_hex64(y_hex, static_cast<uint64_t>(cursor_y()));
         kernel_format_hex64(moves_hex, cursor_move_total());
-        serial_write(cursor_hardware_available() ?
+        kernel_format_hex64(updates_hex, cursor_update_total());
+        serial_write(cursor_hardware_ready() ?
+                     "[INFO] cursor: active=virtio-gpu " :
+                     cursor_hardware_available() ?
                      "[INFO] cursor: active=software device=virtio-gpu-detected " :
                      "[INFO] cursor: active=software device=none ");
         serial_write("visible=");
@@ -29,8 +33,14 @@ bool kernel_handle_video_input_runtime_command(const char *command, bool *runtim
         serial_write(y_hex);
         serial_write(" moves=");
         serial_write(moves_hex);
+        serial_write(" updates=");
+        serial_write(updates_hex);
+        serial_write(" stage=");
+        serial_write(cursor_transport_stage());
         serial_write("\n");
-        console_write(cursor_hardware_available() ?
+        console_write(cursor_hardware_ready() ?
+                      "[INFO] cursor: active=virtio-gpu " :
+                      cursor_hardware_available() ?
                       "[INFO] cursor: active=software device=virtio-gpu-detected " :
                       "[INFO] cursor: active=software device=none ");
         console_write("visible=");
@@ -41,6 +51,10 @@ bool kernel_handle_video_input_runtime_command(const char *command, bool *runtim
         console_write(y_hex);
         console_write(" moves=");
         console_write(moves_hex);
+        console_write(" updates=");
+        console_write(updates_hex);
+        console_write(" stage=");
+        console_write(cursor_transport_stage());
         console_write("\n");
         return true;
     }

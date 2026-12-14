@@ -372,7 +372,7 @@ While `make run` is active (`-serial stdio`), you can type runtime commands:
 - `process-wait <pid>` (reap a zombie process)
 - `process-smoke` (spawn, exit, and reap a test process)
 - `renderer-stats` (show active renderer backend and fill/blit/pixel counters)
-- `cursor-stats` (show cursor backend, VirtIO-GPU detection, position, visibility, and move count)
+- `cursor-stats` (show cursor backend, VirtIO-GPU detection, position, visibility, move/update count, and transport stage)
 - `security-status` (show TPM, secure boot, network, and overall health state)
 - `fs-root-ls [source]` (list FAT32 root entries from source `1` by default; optional source `0..255`)
 - `fs-root-head <name.EXT> [source]` (read up to 256 bytes from a FAT32 root file head and log byte count/checksum)

@@ -12,6 +12,9 @@ enum class cursor_backend : uint8_t {
 bool cursor_init(void);
 cursor_backend cursor_active_backend(void);
 bool cursor_hardware_available(void);
+bool cursor_hardware_ready(void);
+uint64_t cursor_update_total(void);
+const char *cursor_transport_stage(void);
 void cursor_set_position(int32_t x, int32_t y);
 bool cursor_set_visible(bool visible);
 bool cursor_visible(void);

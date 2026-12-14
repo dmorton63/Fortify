@@ -51,6 +51,7 @@ int main() {
     registers[{0, 1, 0, 8}] = 0x12345600U;
     registers[{0, 1, 0, 4}] = 0x00000006U;
     registers[{0, 1, 0, 12}] = 0x00000000U;
+    registers[{0, 1, 0, 16}] = 0xfe000000U;
     registers[{1, 2, 0, 0}] = 0x10491009U;
     registers[{1, 2, 0, 8}] = 0x01080200U;
     registers[{1, 2, 0, 4}] = 0x00000007U;
@@ -63,6 +64,10 @@ int main() {
     assert(first.bus == 0 && first.device == 1 && first.function == 0);
     assert(first.vendor_id == 0x1234U && first.device_id == 0x1111U);
     assert(first.class_code == 0x123456U);
+    pci_bar bar = {};
+    assert(pci_get_bar(&first, 0, &bar));
+    assert(bar.address == 0xfe000000ULL);
+    assert(bar.size == 0x10ULL);
 
     pci_driver driver = {
         "test",

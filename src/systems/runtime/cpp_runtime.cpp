@@ -65,6 +65,30 @@ extern "C" void __cxa_pure_virtual(void) {
     }
 }
 
+extern "C" void *memcpy(void *destination, const void *source, size_t size) {
+    uint8_t *dst = static_cast<uint8_t *>(destination);
+    const uint8_t *src = static_cast<const uint8_t *>(source);
+    for (size_t i = 0; i < size; i++) dst[i] = src[i];
+    return destination;
+}
+
+extern "C" void *memset(void *destination, int value, size_t size) {
+    uint8_t *dst = static_cast<uint8_t *>(destination);
+    for (size_t i = 0; i < size; i++) dst[i] = static_cast<uint8_t>(value);
+    return destination;
+}
+
+extern "C" void *memmove(void *destination, const void *source, size_t size) {
+    uint8_t *dst = static_cast<uint8_t *>(destination);
+    const uint8_t *src = static_cast<const uint8_t *>(source);
+    if (dst < src) {
+        for (size_t i = 0; i < size; i++) dst[i] = src[i];
+    } else if (dst > src) {
+        for (size_t i = size; i > 0; i--) dst[i - 1] = src[i - 1];
+    }
+    return destination;
+}
+
 extern "C" void (*__init_array_start[])(void);
 extern "C" void (*__init_array_end[])(void);
 
