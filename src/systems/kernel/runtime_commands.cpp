@@ -13,6 +13,7 @@
 #include "fortify/systems/logging/log.h"
 #include "fortify/systems/pci/pci.h"
 #include "fortify/systems/process/process.h"
+#include "fortify/systems/process/usermode.h"
 #include "fortify/systems/scheduler/scheduler.h"
 #include "fortify/systems/serial/serial.h"
 #include "fortify/systems/subsystems/subsystems.h"
@@ -1200,6 +1201,21 @@ static void handle_serial_runtime_command(const char *command) {
         console_write(waited && status == 0 ?
                       "[INFO] process: smoke pass\n" :
                       "[WARN] process: smoke failed\n");
+        return;
+    }
+    if (kernel_string_equals(command, "process-user-smoke")) {
+        if (!usermode_ready()) {
+            serial_write("[WARN] process: usermode descriptors unavailable\n");
+            console_write("[WARN] process: usermode descriptors unavailable\n");
+            return;
+        }
+        const bool ok = usermode_enter_smoke();
+        serial_write(ok ?
+                     "[INFO] process: usermode smoke pass\n" :
+                     "[WARN] process: usermode smoke failed\n");
+        console_write(ok ?
+                      "[INFO] process: usermode smoke pass\n" :
+                      "[WARN] process: usermode smoke failed\n");
         return;
     }
     if (kernel_handle_filesystem_surface_runtime_command(command)) {

@@ -123,6 +123,11 @@ bool vmm_map_page(uint64_t virt_addr, uint64_t phys_addr, uint64_t flags) {
         log_error("memory: unable to allocate or access page tables.");
         return false;
     }
+    if ((flags & kUser) != 0) {
+        pml4[(virt_addr >> 39U) & 0x1FFU] |= kUser;
+        pdpt[(virt_addr >> 30U) & 0x1FFU] |= kUser;
+        pd[(virt_addr >> 21U) & 0x1FFU] |= kUser;
+    }
 
     uint64_t leaf_flags = kPresent |
                           (flags & (kWritable | kUser | kPwt | kPcd | kNx));

@@ -11,6 +11,7 @@
 #include "fortify/systems/filesystem/vfs.h"
 #include "fortify/systems/video/cursor.h"
 #include "fortify/systems/process/process.h"
+#include "fortify/systems/process/usermode.h"
 #include "fortify/systems/scheduler/scheduler.h"
 #include "fortify/systems/serial/serial.h"
 #include "fortify/systems/subsystems/subsystems.h"
@@ -62,6 +63,7 @@ static bool init_subsystems(void) {
     if (!init_subsystem("smp", smp_init)) return false;
     if (!init_subsystem("pci", pci_init)) return false;
     if (!init_subsystem("process", process_init)) return false;
+    if (!init_subsystem("usermode", usermode_init)) return false;
     if (!init_subsystem("usb", usb_init)) return false;
     if (!init_subsystem("input", input_init)) return false;
     kernel_configure_filesystem_sector_reader_bridge();
