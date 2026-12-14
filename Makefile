@@ -17,7 +17,8 @@ QEMU_GPU_FLAGS_ENABLED := -vga vmware
 QEMU_GPU_FLAGS_DISABLED :=
 QEMU_EXTRA_FLAGS ?=
 QEMU_SERIAL_INPUT ?=
-QEMU_SERIAL_INPUT_DELAY ?= 2
+QEMU_SERIAL_INPUT_DELAY ?= 6
+QEMU_SERIAL_CHAR_DELAY ?= 0.02
 DISPLAY_LOGS ?= 0
 DISPLAY_INFO_LOGS ?= 0
 BOOT_DIAGNOSTICS ?= 0
@@ -401,7 +402,7 @@ run: image
 		exit 1; \
 	fi
 	@if [ -n "$(QEMU_SERIAL_INPUT)" ]; then \
-		( sleep "$(QEMU_SERIAL_INPUT_DELAY)"; printf "%b" "$(QEMU_SERIAL_INPUT)" ) | $(QEMU) \
+		( sleep "$(QEMU_SERIAL_INPUT_DELAY)"; python3 -c 'import os,sys,time; data=sys.argv[1].replace("\\n","\n").replace("\\r","\r"); delay=float(sys.argv[2]); [(os.write(1, bytes([ord(ch)])), time.sleep(delay)) for ch in data]' "$(QEMU_SERIAL_INPUT)" "$(QEMU_SERIAL_CHAR_DELAY)" ) | $(QEMU) \
 			-cdrom "$(ISO_OUT)" \
 			-machine q35 \
 			-cpu max \

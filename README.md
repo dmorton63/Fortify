@@ -264,8 +264,9 @@ By default, injection waits 2 seconds to avoid early-boot UART input loss while 
 kernel is still flooding logs. You can tune this:
 
 ```bash
-QEMU_SERIAL_INPUT_DELAY=4 QEMU_SERIAL_INPUT="fs-root-ls\n" make run-stress
+QEMU_SERIAL_INPUT_DELAY=6 QEMU_SERIAL_INPUT="fs-root-ls\n" make run-stress
 ```
+Serial input is paced character-by-character (default `QEMU_SERIAL_CHAR_DELAY=0.02` seconds) to avoid losing the first or subsequent command character during slow boot.
 
 By default, `log_info` entries and SMP info diagnostics are serial-only to keep
 on-screen output quieter. Warnings/errors still mirror to both serial and display.
