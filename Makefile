@@ -11,6 +11,7 @@ QEMU_NET_FLAGS_DISABLED :=
 QEMU_EXIT_DEVICE_ENABLE ?= 1
 QEMU_EXIT_DEVICE_FLAGS_ENABLED := -device isa-debug-exit,iobase=0xf4,iosize=0x04
 QEMU_EXIT_DEVICE_FLAGS_DISABLED :=
+QEMU_DISPLAY_FLAGS ?= -display sdl,show-cursor=off
 QEMU_EXTRA_FLAGS ?=
 QEMU_SERIAL_INPUT ?=
 QEMU_SERIAL_INPUT_DELAY ?= 2
@@ -393,6 +394,7 @@ run: image
 			-smp 8 \
 			$(QEMU_NET_FLAGS) \
 			$(QEMU_SHARE_FLAGS) \
+			$(QEMU_DISPLAY_FLAGS) \
 			$(QEMU_EXIT_DEVICE_FLAGS) \
 			$(QEMU_EXTRA_FLAGS) \
 			-serial stdio; \
@@ -409,6 +411,7 @@ run: image
 				-smp 8 \
 				$(QEMU_NET_FLAGS) \
 				$(QEMU_SHARE_FLAGS) \
+				$(QEMU_DISPLAY_FLAGS) \
 				$(QEMU_EXIT_DEVICE_FLAGS) \
 				$(QEMU_EXTRA_FLAGS) \
 				-serial stdio; \
@@ -425,6 +428,7 @@ run: image
 				-smp 8 \
 				$(QEMU_NET_FLAGS) \
 				$(QEMU_SHARE_FLAGS) \
+				$(QEMU_DISPLAY_FLAGS) \
 				$(QEMU_EXIT_DEVICE_FLAGS) \
 				$(QEMU_EXTRA_FLAGS) \
 				-serial stdio; \

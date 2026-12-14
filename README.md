@@ -577,6 +577,7 @@ When migration validation is inactive, `smp: self-test migration=` reports `pass
 - `make usb-image` - build USB-bootable ISO artifact (`build/fortify-usb.iso`)
 - `make usb-image-stress` - build USB-bootable ISO artifact with AP stress mode enabled
 - `make run` - build and run in QEMU
+  - uses the SDL display backend with the host cursor hidden; override with `QEMU_DISPLAY_FLAGS="-display sdl,show-cursor=on"` or another supported backend
 - `make run-share` - build and run in QEMU with host share + README bridge enabled (`QEMU_SHARE_ENABLE=1 SHARE_README_BRIDGE=1 QEMU_SHARE_PATH=$(CURDIR) SHARE_README_FILE=$(CURDIR)/README.md`)
   - bridge blob source auto-detect order: in `QEMU_SHARE_PATH`, `README.TXT`, `README.txt`, `readme.txt`, then `README.md`/`readme.md`; if none exist, the same order is checked under `$(CURDIR)`
 - `make run-stress` - build and run in QEMU with AP stress mode enabled
