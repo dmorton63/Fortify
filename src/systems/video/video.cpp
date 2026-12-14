@@ -1232,6 +1232,7 @@ void draw_text(int32_t x, int32_t y, const char *text, uint32_t fg, uint32_t bg)
 
 void draw_pointer(void) {
     if (!g_pointer_visible) return;
+    if (cursor_hardware_ready()) return;
     const char *shape[] = {
         "X           ", "XX          ", "XOX         ", "XOOX        ",
         "XOOOX       ", "XOOOOX      ", "XOOOOOX     ", "XOOOOOOX    ",

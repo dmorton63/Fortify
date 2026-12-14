@@ -21,9 +21,9 @@ bool kernel_handle_video_input_runtime_command(const char *command, bool *runtim
         kernel_format_hex64(moves_hex, cursor_move_total());
         kernel_format_hex64(updates_hex, cursor_update_total());
         serial_write(cursor_hardware_ready() ?
-                     "[INFO] cursor: active=virtio-gpu " :
+                     "[INFO] cursor: active=vmware-svga " :
                      cursor_hardware_available() ?
-                     "[INFO] cursor: active=software device=virtio-gpu-detected " :
+                     "[INFO] cursor: active=software device=vmware-svga-detected " :
                      "[INFO] cursor: active=software device=none ");
         serial_write("visible=");
         serial_write(cursor_visible() ? "1 " : "0 ");
@@ -39,9 +39,9 @@ bool kernel_handle_video_input_runtime_command(const char *command, bool *runtim
         serial_write(cursor_transport_stage());
         serial_write("\n");
         console_write(cursor_hardware_ready() ?
-                      "[INFO] cursor: active=virtio-gpu " :
+                      "[INFO] cursor: active=vmware-svga " :
                       cursor_hardware_available() ?
-                      "[INFO] cursor: active=software device=virtio-gpu-detected " :
+                      "[INFO] cursor: active=software device=vmware-svga-detected " :
                       "[INFO] cursor: active=software device=none ");
         console_write("visible=");
         console_write(cursor_visible() ? "1 " : "0 ");

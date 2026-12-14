@@ -6,7 +6,7 @@
 
 enum class cursor_backend : uint8_t {
     software = 0,
-    virtio_gpu = 1,
+    vmware_svga = 1,
 };
 
 bool cursor_init(void);
