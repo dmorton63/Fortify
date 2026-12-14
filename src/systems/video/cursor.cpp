@@ -53,10 +53,11 @@ void write_reg(uint32_t reg, uint32_t value) {
 
 bool cursor_init(void) {
     g_ready = true;
-    g_visible = false;
+    g_visible = true;
     g_hardware_available = false;
     g_hardware_ready = false;
-    g_x = g_y = 0;
+    g_x = 640;
+    g_y = 400;
     g_move_total = g_update_total = 0;
 
     for (uint64_t i = 0; i < pci_device_count(); i++) {
@@ -95,7 +96,6 @@ bool cursor_init(void) {
         (void)original_id;
         g_stage = "svga-id-ready-software-fallback";
         g_hardware_ready = false;
-        g_visible = false;
         break;
     }
     log_info(g_hardware_ready ?
