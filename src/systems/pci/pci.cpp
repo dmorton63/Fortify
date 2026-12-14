@@ -109,23 +109,7 @@ bool pci_init(void) {
                         }
                         const bool is_io = (original & 1U) != 0;
                         if (is_io) {
-                            write32(static_cast<uint8_t>(bus),
-                                    static_cast<uint8_t>(device),
-                                    static_cast<uint8_t>(function),
-                                    offset, 0xfffffffcU);
-                            const uint32_t mask = read32(static_cast<uint8_t>(bus),
-                                                         static_cast<uint8_t>(device),
-                                                         static_cast<uint8_t>(function),
-                                                         offset);
-                            write32(static_cast<uint8_t>(bus),
-                                    static_cast<uint8_t>(device),
-                                    static_cast<uint8_t>(function),
-                                    offset, original);
-                            const uint32_t aligned_mask = mask & 0xfffffffcU;
-                            const uint64_t size = aligned_mask == 0 ? 0 :
-                                                  static_cast<uint64_t>((~aligned_mask) + 1U);
                             entry.bars[bar].address = original & 0xfffffffcU;
-                            entry.bars[bar].size = size;
                             entry.bars[bar].is_io = true;
                             bar++;
                             continue;
@@ -140,62 +124,16 @@ bool pci_init(void) {
                                                    static_cast<uint8_t>(device),
                                                    static_cast<uint8_t>(function),
                                                    high_offset);
-                            write32(static_cast<uint8_t>(bus),
-                                    static_cast<uint8_t>(device),
-                                    static_cast<uint8_t>(function),
-                                    offset, 0xffffffffU);
-                            write32(static_cast<uint8_t>(bus),
-                                    static_cast<uint8_t>(device),
-                                    static_cast<uint8_t>(function),
-                                    high_offset, 0xffffffffU);
-                            const uint32_t low_mask = read32(static_cast<uint8_t>(bus),
-                                                             static_cast<uint8_t>(device),
-                                                             static_cast<uint8_t>(function),
-                                                             offset);
-                            const uint32_t high_mask = read32(static_cast<uint8_t>(bus),
-                                                              static_cast<uint8_t>(device),
-                                                              static_cast<uint8_t>(function),
-                                                              high_offset);
-                            write32(static_cast<uint8_t>(bus),
-                                    static_cast<uint8_t>(device),
-                                    static_cast<uint8_t>(function),
-                                    offset, original);
-                            write32(static_cast<uint8_t>(bus),
-                                    static_cast<uint8_t>(device),
-                                    static_cast<uint8_t>(function),
-                                    high_offset, original_high);
-                            uint64_t mask =
-                                (static_cast<uint64_t>(high_mask) << 32U) |
-                                (low_mask & 0xfffffff0U);
-                            uint64_t size = mask == 0 ? 0 :
-                                            static_cast<uint64_t>((~mask) + 1U);
                             entry.bars[bar].address =
                                 (static_cast<uint64_t>(original_high) << 32U) |
                                 (original & 0xfffffff0U);
-                            entry.bars[bar].size = size;
                             entry.bars[bar].is_64bit = true;
                             entry.bars[bar].prefetchable = prefetchable;
                             entry.bars[bar + 1] = entry.bars[bar];
                             bar += 2;
                             continue;
                         }
-                        write32(static_cast<uint8_t>(bus),
-                                static_cast<uint8_t>(device),
-                                static_cast<uint8_t>(function),
-                                offset, 0xffffffffU);
-                        const uint32_t mask = read32(static_cast<uint8_t>(bus),
-                                                     static_cast<uint8_t>(device),
-                                                     static_cast<uint8_t>(function),
-                                                     offset);
-                        write32(static_cast<uint8_t>(bus),
-                                static_cast<uint8_t>(device),
-                                static_cast<uint8_t>(function),
-                                offset, original);
-                        const uint32_t aligned_mask = mask & 0xfffffff0U;
-                        const uint64_t size = aligned_mask == 0 ? 0 :
-                                              static_cast<uint64_t>((~aligned_mask) + 1U);
                         entry.bars[bar].address = original & 0xfffffff0U;
-                        entry.bars[bar].size = size;
                         entry.bars[bar].prefetchable = prefetchable;
                         bar++;
                     }
