@@ -19,6 +19,8 @@ uint32_t cursor_fifo_start(void);
 uint32_t cursor_fifo_size(void);
 uint32_t cursor_fifo_min(void);
 uint32_t cursor_fifo_max(void);
+uint32_t cursor_fifo_next(void);
+uint32_t cursor_fifo_stop(void);
 void cursor_set_position(int32_t x, int32_t y);
 bool cursor_set_visible(bool visible);
 bool cursor_visible(void);

@@ -16,11 +16,19 @@ constexpr uint32_t kSvgaRegBitsPerPixel = 7;
 constexpr uint32_t kSvgaRegFifoStart = 18;
 constexpr uint32_t kSvgaRegFifoSize = 19;
 constexpr uint32_t kSvgaRegConfigDone = 20;
+constexpr uint32_t kSvgaRegCursorId = 24;
+constexpr uint32_t kSvgaRegCursorX = 25;
+constexpr uint32_t kSvgaRegCursorY = 26;
+constexpr uint32_t kSvgaRegCursorOn = 27;
+constexpr uint32_t kSvgaRegSync = 21;
+constexpr uint32_t kSvgaRegBusy = 22;
 constexpr uint32_t kSvgaFifoMin = 0;
 constexpr uint32_t kSvgaFifoMax = 1;
 constexpr uint32_t kSvgaFifoNext = 2;
 constexpr uint32_t kSvgaFifoStop = 3;
+constexpr uint32_t kSvgaCmdDefineCursor = 19;
 constexpr uint32_t kPageSize = 4096;
+constexpr uint32_t kCursorSize = 32;
 
 bool g_ready = false;
 bool g_visible = false;
@@ -126,6 +134,118 @@ bool initialize_vmware_fifo(const pci_device &device) {
     return true;
 }
 
+bool define_vmware_cursor(void) {
+    if (g_fifo == 0) {
+        g_stage = "cursor-definition-no-fifo";
+        return false;
+    }
+    const uint32_t width = kCursorSize;
+    const uint32_t height = kCursorSize;
+    const uint32_t dwords_per_mask_row = (width + 31U) >> 5U;
+    const uint32_t mask_dwords = dwords_per_mask_row * height;
+    const uint32_t image_dwords = width * height;
+    const uint32_t header_dwords = 8;
+    const uint32_t total_dwords = header_dwords + mask_dwords + image_dwords;
+    const uint32_t total_bytes = total_dwords * sizeof(uint32_t);
+    const uint32_t min = g_fifo[kSvgaFifoMin];
+    const uint32_t max = g_fifo[kSvgaFifoMax];
+    uint32_t next = g_fifo[kSvgaFifoNext];
+    uint32_t effective_min = min;
+    uint32_t effective_max = max;
+    uint32_t effective_next = next;
+    if (effective_min == 0 && effective_max == 0) {
+        effective_min = g_fifo_min;
+        effective_max = g_fifo_max;
+        effective_next = g_fifo_min;
+        g_fifo[kSvgaFifoMin] = effective_min;
+        g_fifo[kSvgaFifoMax] = effective_max;
+        g_fifo[kSvgaFifoNext] = effective_next;
+        g_fifo[kSvgaFifoStop] = effective_min;
+        __asm__ volatile ("" : : : "memory");
+    }
+    next = effective_next;
+    if (effective_next >= effective_max || effective_max - effective_min < total_bytes) {
+        g_stage = "cursor-definition-no-space";
+        return false;
+    }
+    if (next + total_bytes > effective_max) next = effective_min;
+
+    volatile uint32_t *cmd =
+        reinterpret_cast<volatile uint32_t *>(
+            reinterpret_cast<volatile uint8_t *>(g_fifo) + next);
+    cmd[0] = kSvgaCmdDefineCursor;
+    cmd[1] = 0;
+    cmd[2] = 0;
+    cmd[3] = 0;
+    cmd[4] = width;
+    cmd[5] = height;
+    cmd[6] = 0;
+    cmd[7] = 32;
+
+    const uint32_t mask_bytes_total = mask_dwords * sizeof(uint32_t);
+    volatile uint8_t *mask_bytes =
+        reinterpret_cast<volatile uint8_t *>(&cmd[header_dwords]);
+    for (uint32_t i = 0; i < mask_bytes_total; i++) mask_bytes[i] = 0;
+
+    const uint32_t mask_bpl = (width + 7U) >> 3U;
+    for (uint32_t y = 0; y < 17U && y < height; y++) {
+        uint8_t row_mask[4] = {};
+        const char shape[17][13] = {
+            "X           ", "XX          ", "XOX         ", "XOOX        ",
+            "XOOOX       ", "XOOOOX      ", "XOOOOOX     ", "XOOOOOOX    ",
+            "XOOOOOOOX   ", "XOOOOOOOOX  ", "XOOOOOXXXXX ", "XOOXOOX     ",
+            "XOX XOOX    ", "XX  XOOX    ", "X    XOOX   ", "     XOOX   ",
+            "      XX    "
+        };
+        for (uint32_t x = 0; x < 12U && x < width; x++) {
+            if (shape[y][x] != 'X') continue;
+            const uint32_t byte_index = x >> 3U;
+            const uint8_t bit = static_cast<uint8_t>(0x80U >> (x & 7U));
+            row_mask[byte_index] |= bit;
+        }
+        const uint32_t dst = y * mask_bpl;
+        for (uint32_t b = 0; b < mask_bpl && b < 4U; b++) {
+            mask_bytes[dst + b] = row_mask[b];
+        }
+    }
+
+    const uint32_t image_base = header_dwords + mask_dwords;
+    for (uint32_t y = 0; y < height; y++) {
+        for (uint32_t x = 0; x < width; x++) {
+            uint32_t pixel = 0;
+            if (x < 12U && y < 17U) {
+                const char shape[17][13] = {
+                    "X           ", "XX          ", "XOOX        ", "XOOOX       ",
+                    "XOOOOX      ", "XOOOOOX     ", "XOOOOOOX    ", "XOOOOOOOX   ",
+                    "XOOOOOOOOX  ", "XOOOOOXXXXX ", "XOOXOOX     ", "XOX XOOX    ",
+                    "XX  XOOX    ", "X    XOOX   ", "     XOOX   ", "      XX    ",
+                    ""
+                };
+                const char c = shape[y][x];
+                if (c != ' ' && c != '\0') {
+                    pixel = c == 'X' ? 0x00000000U : 0x00FFFFFFU;
+                }
+            }
+            cmd[image_base + y * width + x] = pixel;
+        }
+    }
+
+    __asm__ volatile ("" : : : "memory");
+    next += total_bytes;
+    if (next >= max) next = min;
+    g_fifo[kSvgaFifoNext] = next;
+    __asm__ volatile ("" : : : "memory");
+
+    write_reg(kSvgaRegCursorId, 0);
+    write_reg(kSvgaRegSync, 1);
+    for (uint32_t i = 0; i < 10000U; i++) {
+        if (read_reg(kSvgaRegBusy) == 0) break;
+    }
+    g_update_total++;
+    g_stage = "cursor-defined-cursor-disabled";
+    return true;
+}
+
 }
 
 bool cursor_init(void) {
@@ -174,7 +294,20 @@ bool cursor_init(void) {
         g_stage = "svga-id-ready-software-fallback";
         g_hardware_ready = false;
         if (initialize_vmware_fifo(device)) {
-            g_stage = "fifo-ready-cursor-disabled";
+            if (define_vmware_cursor()) {
+                g_stage = "cursor-defined-cursor-disabled";
+                write_reg(kSvgaRegCursorX, 640);
+                write_reg(kSvgaRegCursorY, 400);
+                write_reg(kSvgaRegCursorOn, 1);
+                const uint32_t on_read = read_reg(kSvgaRegCursorOn);
+                if ((on_read & 1U) != 0) {
+                    g_visible = true;
+                    g_hardware_ready = true;
+                    g_stage = "cursor-enabled-hardware";
+                } else {
+                    g_stage = "cursor-enable-failed";
+                }
+            }
         }
         break;
     }
@@ -204,11 +337,18 @@ void cursor_set_position(int32_t x, int32_t y) {
     g_x = x;
     g_y = y;
     g_move_total++;
+    if (g_hardware_ready) {
+        write_reg(kSvgaRegCursorX, static_cast<uint32_t>(x));
+        write_reg(kSvgaRegCursorY, static_cast<uint32_t>(y));
+    }
 }
 
 bool cursor_set_visible(bool visible) {
     if (!g_ready) return false;
     g_visible = visible;
+    if (g_hardware_ready) {
+        write_reg(kSvgaRegCursorOn, visible ? 1U : 0U);
+    }
     return true;
 }
 
@@ -250,4 +390,12 @@ uint32_t cursor_fifo_min(void) {
 
 uint32_t cursor_fifo_max(void) {
     return g_fifo_max;
+}
+
+uint32_t cursor_fifo_next(void) {
+    return g_fifo ? g_fifo[kSvgaFifoNext] : 0;
+}
+
+uint32_t cursor_fifo_stop(void) {
+    return g_fifo ? g_fifo[kSvgaFifoStop] : 0;
 }

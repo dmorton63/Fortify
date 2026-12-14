@@ -483,7 +483,9 @@ static void handle_serial_runtime_command(const char *command) {
         log_ap_trigger_command_help();
         return;
     }
-    if (kernel_string_equals(command, "shutdown") || kernel_string_equals(command, "poweroff")) {
+    if (kernel_string_equals(command, "shutdown") ||
+        kernel_string_equals(command, "shutdonw") ||
+        kernel_string_equals(command, "poweroff")) {
         serial_write("[INFO] smp: serial cmd shutdown powering off now\n");
         console_write("[INFO] smp: serial cmd shutdown powering off now\n");
         kernel_shutdown_now();
