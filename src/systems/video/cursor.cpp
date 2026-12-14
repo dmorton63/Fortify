@@ -10,6 +10,17 @@ constexpr uint32_t kSvgaId0 = 0x90000000U;
 constexpr uint32_t kSvgaId1 = 0x90000001U;
 constexpr uint32_t kSvgaId2 = 0x90000002U;
 constexpr uint32_t kSvgaRegId = 0;
+constexpr uint32_t kSvgaRegWidth = 2;
+constexpr uint32_t kSvgaRegHeight = 3;
+constexpr uint32_t kSvgaRegBitsPerPixel = 7;
+constexpr uint32_t kSvgaRegFifoStart = 18;
+constexpr uint32_t kSvgaRegFifoSize = 19;
+constexpr uint32_t kSvgaRegConfigDone = 20;
+constexpr uint32_t kSvgaFifoMin = 0;
+constexpr uint32_t kSvgaFifoMax = 1;
+constexpr uint32_t kSvgaFifoNext = 2;
+constexpr uint32_t kSvgaFifoStop = 3;
+constexpr uint32_t kPageSize = 4096;
 
 bool g_ready = false;
 bool g_visible = false;
@@ -21,6 +32,11 @@ uint64_t g_move_total = 0;
 uint64_t g_update_total = 0;
 const char *g_stage = "software-fallback";
 uint16_t g_io_base = 0;
+uint32_t g_fifo_start = 0;
+uint32_t g_fifo_size = 0;
+uint32_t g_fifo_min = 0;
+uint32_t g_fifo_max = 0;
+volatile uint32_t *g_fifo = 0;
 
 bool is_vmware_svga(const pci_device &device) {
     return device.vendor_id == kVmwareVendor &&
@@ -47,6 +63,67 @@ void write_reg(uint32_t reg, uint32_t value) {
     if (g_io_base == 0) return;
     io_out32(g_io_base, reg);
     io_out32(static_cast<uint16_t>(g_io_base + 1U), value);
+}
+
+bool initialize_vmware_fifo(const pci_device &device) {
+    g_fifo_start = read_reg(kSvgaRegFifoStart);
+    g_fifo_size = read_reg(kSvgaRegFifoSize);
+    if (g_fifo_start == 0 || g_fifo_size < 64U * 16U) {
+        g_stage = "fifo-info-invalid";
+        return false;
+    }
+
+    pci_bar bar = {};
+    if (!pci_get_bar(&device, 1, &bar) || bar.address == 0) {
+        g_stage = "fifo-bar1-missing";
+        return false;
+    }
+
+    const uint64_t fifo_phys = bar.address + g_fifo_start;
+    const uint32_t pages =
+        (g_fifo_size + kPageSize - 1U) / kPageSize;
+    for (uint32_t i = 0; i < pages; i++) {
+        const uint64_t phys = fifo_phys + i * kPageSize;
+        if (!vmm_map_mmio_page(vmm_hhdm_offset() + phys, phys)) {
+            g_stage = "fifo-map-failed";
+            return false;
+        }
+    }
+
+    g_fifo = reinterpret_cast<volatile uint32_t *>(vmm_hhdm_offset() + fifo_phys);
+    write_reg(kSvgaRegConfigDone, 0);
+
+    g_fifo_min = g_fifo[kSvgaFifoMin];
+    g_fifo_max = g_fifo[kSvgaFifoMax];
+    if (g_fifo_min == 0 && g_fifo_max == 0) {
+        g_fifo_min = 0x1000U;
+        if (g_fifo_min < 16U) g_fifo_min = 16U;
+        g_fifo_max = g_fifo_size;
+        g_fifo[kSvgaFifoMin] = g_fifo_min;
+        g_fifo[kSvgaFifoMax] = g_fifo_max;
+        g_fifo[kSvgaFifoNext] = g_fifo_min;
+        g_fifo[kSvgaFifoStop] = g_fifo_min;
+        __asm__ volatile ("" : : : "memory");
+    } else if (g_fifo_min < 16U ||
+               g_fifo_max > g_fifo_size ||
+               g_fifo_min >= g_fifo_max) {
+        g_stage = "fifo-header-invalid";
+        return false;
+    } else {
+        g_fifo[kSvgaFifoNext] = g_fifo_min;
+        g_fifo[kSvgaFifoStop] = g_fifo_min;
+        __asm__ volatile ("" : : : "memory");
+    }
+
+    const uint32_t mode_width = read_reg(kSvgaRegWidth);
+    const uint32_t mode_height = read_reg(kSvgaRegHeight);
+    const uint32_t mode_bpp = read_reg(kSvgaRegBitsPerPixel);
+    write_reg(kSvgaRegBitsPerPixel, mode_bpp == 0 ? 32U : mode_bpp);
+    write_reg(kSvgaRegWidth, mode_width);
+    write_reg(kSvgaRegHeight, mode_height);
+    write_reg(kSvgaRegConfigDone, 1);
+    g_stage = "fifo-ready-cursor-disabled";
+    return true;
 }
 
 }
@@ -96,6 +173,9 @@ bool cursor_init(void) {
         (void)original_id;
         g_stage = "svga-id-ready-software-fallback";
         g_hardware_ready = false;
+        if (initialize_vmware_fifo(device)) {
+            g_stage = "fifo-ready-cursor-disabled";
+        }
         break;
     }
     log_info(g_hardware_ready ?
@@ -154,4 +234,20 @@ uint64_t cursor_update_total(void) {
 
 const char *cursor_transport_stage(void) {
     return g_stage;
+}
+
+uint32_t cursor_fifo_start(void) {
+    return g_fifo_start;
+}
+
+uint32_t cursor_fifo_size(void) {
+    return g_fifo_size;
+}
+
+uint32_t cursor_fifo_min(void) {
+    return g_fifo_min;
+}
+
+uint32_t cursor_fifo_max(void) {
+    return g_fifo_max;
 }

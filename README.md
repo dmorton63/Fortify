@@ -614,7 +614,7 @@ Validated vertical slices:
 5. [x] VFS with one concrete filesystem implementation
 6. [x] Userspace ABI and process model (process table plus `int 0x80` ABI; ring-3 transition remains future work)
 7. [x] GPU/renderer acceleration path beyond software renderer (software raster backend abstraction plus fill/blit telemetry; hardware GPU acceleration remains a future driver)
-8. [ ] VMware SVGA hardware cursor follow-up (SVGA ID verification is staged and verified; FIFO initialization is not yet enabled)
+8. [ ] VMware SVGA hardware cursor follow-up (SVGA ID verification + FIFO initialization verified; cursor DEFINE/enable is next)
 ## C++ Runtime Policy
 
 - Exceptions and RTTI are disabled for kernel safety and binary size.

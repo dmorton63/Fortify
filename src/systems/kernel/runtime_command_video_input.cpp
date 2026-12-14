@@ -21,7 +21,15 @@ bool kernel_handle_video_input_runtime_command(const char *command, bool *runtim
         kernel_format_hex64(moves_hex, cursor_move_total());
         kernel_format_hex64(updates_hex, cursor_update_total());
         char packets_hex[19];
+        char fifo_start_hex[19];
+        char fifo_size_hex[19];
+        char fifo_min_hex[19];
+        char fifo_max_hex[19];
         kernel_format_hex64(packets_hex, input_mouse_packet_total());
+        kernel_format_hex64(fifo_start_hex, cursor_fifo_start());
+        kernel_format_hex64(fifo_size_hex, cursor_fifo_size());
+        kernel_format_hex64(fifo_min_hex, cursor_fifo_min());
+        kernel_format_hex64(fifo_max_hex, cursor_fifo_max());
         serial_write(cursor_hardware_ready() ?
                      "[INFO] cursor: active=vmware-svga " :
                      cursor_hardware_available() ?
@@ -41,6 +49,14 @@ bool kernel_handle_video_input_runtime_command(const char *command, bool *runtim
         serial_write(cursor_transport_stage());
         serial_write(" packets=");
         serial_write(packets_hex);
+        serial_write(" fifo(start/size/min/max)=");
+        serial_write(fifo_start_hex);
+        serial_write("/");
+        serial_write(fifo_size_hex);
+        serial_write("/");
+        serial_write(fifo_min_hex);
+        serial_write("/");
+        serial_write(fifo_max_hex);
         serial_write("\n");
         console_write(cursor_hardware_ready() ?
                       "[INFO] cursor: active=vmware-svga " :
@@ -61,6 +77,14 @@ bool kernel_handle_video_input_runtime_command(const char *command, bool *runtim
         console_write(cursor_transport_stage());
         console_write(" packets=");
         console_write(packets_hex);
+        console_write(" fifo(start/size/min/max)=");
+        console_write(fifo_start_hex);
+        console_write("/");
+        console_write(fifo_size_hex);
+        console_write("/");
+        console_write(fifo_min_hex);
+        console_write("/");
+        console_write(fifo_max_hex);
         console_write("\n");
         return true;
     }
