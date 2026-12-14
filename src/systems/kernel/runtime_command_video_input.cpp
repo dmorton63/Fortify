@@ -4,11 +4,45 @@
 #include "fortify/systems/console/console.h"
 #include "fortify/systems/serial/serial.h"
 #include "fortify/systems/video/renderer.h"
+#include "fortify/systems/video/cursor.h"
 #include "fortify/systems/subsystems/subsystems.h"
 
 bool kernel_handle_video_input_runtime_command(const char *command, bool *runtime_keyboard_events_to_commands) {
     if (command == 0) {
         return false;
+    }
+    if (kernel_string_equals(command, "cursor-stats")) {
+        char x_hex[19];
+        char y_hex[19];
+        char moves_hex[19];
+        kernel_format_hex64(x_hex, static_cast<uint64_t>(cursor_x()));
+        kernel_format_hex64(y_hex, static_cast<uint64_t>(cursor_y()));
+        kernel_format_hex64(moves_hex, cursor_move_total());
+        serial_write(cursor_hardware_available() ?
+                     "[INFO] cursor: active=software device=virtio-gpu-detected " :
+                     "[INFO] cursor: active=software device=none ");
+        serial_write("visible=");
+        serial_write(cursor_visible() ? "1 " : "0 ");
+        serial_write("x=");
+        serial_write(x_hex);
+        serial_write(" y=");
+        serial_write(y_hex);
+        serial_write(" moves=");
+        serial_write(moves_hex);
+        serial_write("\n");
+        console_write(cursor_hardware_available() ?
+                      "[INFO] cursor: active=software device=virtio-gpu-detected " :
+                      "[INFO] cursor: active=software device=none ");
+        console_write("visible=");
+        console_write(cursor_visible() ? "1 " : "0 ");
+        console_write("x=");
+        console_write(x_hex);
+        console_write(" y=");
+        console_write(y_hex);
+        console_write(" moves=");
+        console_write(moves_hex);
+        console_write("\n");
+        return true;
     }
     if (kernel_string_equals(command, "security-status")) {
         security_status status;

@@ -372,6 +372,7 @@ While `make run` is active (`-serial stdio`), you can type runtime commands:
 - `process-wait <pid>` (reap a zombie process)
 - `process-smoke` (spawn, exit, and reap a test process)
 - `renderer-stats` (show active renderer backend and fill/blit/pixel counters)
+- `cursor-stats` (show cursor backend, VirtIO-GPU detection, position, visibility, and move count)
 - `security-status` (show TPM, secure boot, network, and overall health state)
 - `fs-root-ls [source]` (list FAT32 root entries from source `1` by default; optional source `0..255`)
 - `fs-root-head <name.EXT> [source]` (read up to 256 bytes from a FAT32 root file head and log byte count/checksum)
@@ -424,7 +425,7 @@ Desktop shell implementation checklist (Citadel layout)
   - [x] Add a compact widget model (`tpm`, `secure_boot`, `network`, overall health color).
   - [x] Populate initial values from existing runtime health paths and surface them in one compositor status line.
   - [x] Add a serial command `security-status` for text-mode verification of widget state.
-- [ ] Validation commands (smoke loop)
+- [x] Validation commands (smoke loop)
   - [x] `surface-ls` shows fixed shell surfaces with region/flag metadata.
   - [x] `rmsg-smoke` passes after launcher actions and focus transitions.
   - [x] `smp-log quiet` + `smp-log-health 0` keeps command-driven shell validation readable.
@@ -578,6 +579,7 @@ When migration validation is inactive, `smp: self-test migration=` reports `pass
 - `make usb-image-stress` - build USB-bootable ISO artifact with AP stress mode enabled
 - `make run` - build and run in QEMU
   - uses the SDL display backend with the host cursor hidden; override with `QEMU_DISPLAY_FLAGS="-display sdl,show-cursor=on"` or another supported backend
+  - set `QEMU_GPU_ENABLE=1` to add a VirtIO-GPU PCI device alongside VGA for the hardware-cursor vertical slice; software cursor fallback remains active until the VirtIO-GPU cursor transport is complete
 - `make run-share` - build and run in QEMU with host share + README bridge enabled (`QEMU_SHARE_ENABLE=1 SHARE_README_BRIDGE=1 QEMU_SHARE_PATH=$(CURDIR) SHARE_README_FILE=$(CURDIR)/README.md`)
   - bridge blob source auto-detect order: in `QEMU_SHARE_PATH`, `README.TXT`, `README.txt`, `readme.txt`, then `README.md`/`readme.md`; if none exist, the same order is checked under `$(CURDIR)`
 - `make run-stress` - build and run in QEMU with AP stress mode enabled
@@ -610,6 +612,7 @@ Validated vertical slices:
 5. [x] VFS with one concrete filesystem implementation
 6. [x] Userspace ABI and process model (process table plus `int 0x80` ABI; ring-3 transition remains future work)
 7. [x] GPU/renderer acceleration path beyond software renderer (software raster backend abstraction plus fill/blit telemetry; hardware GPU acceleration remains a future driver)
+8. [ ] VirtIO-GPU hardware cursor transport (device detection and fallback are ready; cursor resource/control queue is next)
 
 ## C++ Runtime Policy
 

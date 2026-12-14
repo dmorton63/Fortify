@@ -1,4 +1,4 @@
-.PHONY: all build-kernel build-kernel-stress limine-binaries image image-stress usb-image usb-image-stress usb-image-diagnostic test-boot-diagnostics test-mmio-mapping test-memory-memmap test-pci test-vfs test-process test-renderer test-security run run-share run-stress clean FORCE
+.PHONY: all build-kernel build-kernel-stress limine-binaries image image-stress usb-image usb-image-stress usb-image-diagnostic test-boot-diagnostics test-mmio-mapping test-memory-memmap test-pci test-vfs test-process test-renderer test-security test-cursor run run-share run-stress clean FORCE
 
 CLANG ?= clang++
 HOST_CXX ?= c++
@@ -12,6 +12,9 @@ QEMU_EXIT_DEVICE_ENABLE ?= 1
 QEMU_EXIT_DEVICE_FLAGS_ENABLED := -device isa-debug-exit,iobase=0xf4,iosize=0x04
 QEMU_EXIT_DEVICE_FLAGS_DISABLED :=
 QEMU_DISPLAY_FLAGS ?= -display sdl,show-cursor=off
+QEMU_GPU_ENABLE ?= 0
+QEMU_GPU_FLAGS_ENABLED := -device virtio-gpu-pci
+QEMU_GPU_FLAGS_DISABLED :=
 QEMU_EXTRA_FLAGS ?=
 QEMU_SERIAL_INPUT ?=
 QEMU_SERIAL_INPUT_DELAY ?= 2
@@ -41,6 +44,11 @@ ifeq ($(QEMU_EXIT_DEVICE_ENABLE),1)
 QEMU_EXIT_DEVICE_FLAGS := $(QEMU_EXIT_DEVICE_FLAGS_ENABLED)
 else
 QEMU_EXIT_DEVICE_FLAGS := $(QEMU_EXIT_DEVICE_FLAGS_DISABLED)
+endif
+ifeq ($(QEMU_GPU_ENABLE),1)
+QEMU_GPU_FLAGS := $(QEMU_GPU_FLAGS_ENABLED)
+else
+QEMU_GPU_FLAGS := $(QEMU_GPU_FLAGS_DISABLED)
 endif
 XORRISO ?= xorriso
 LIMINE_DEPLOY ?= limine-deploy
@@ -365,6 +373,13 @@ test-security:
 		tests/security_status_test.cpp src/systems/security/security.cpp -o build/tests/security
 	@ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 build/tests/security
 
+test-cursor:
+	@mkdir -p build/tests
+	@$(HOST_CXX) -std=c++17 -Wall -Wextra -Werror -g \
+		-fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude \
+		-DFORTIFY_PCI_HOST_TEST=1 tests/cursor_test.cpp src/systems/pci/pci.cpp src/systems/video/cursor.cpp -o build/tests/cursor
+	@ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 build/tests/cursor
+
 test-boot-diagnostics:
 	@mkdir -p build/tests
 	@set -e; for diagnostic in 0 1; do \
@@ -395,6 +410,7 @@ run: image
 			$(QEMU_NET_FLAGS) \
 			$(QEMU_SHARE_FLAGS) \
 			$(QEMU_DISPLAY_FLAGS) \
+			$(QEMU_GPU_FLAGS) \
 			$(QEMU_EXIT_DEVICE_FLAGS) \
 			$(QEMU_EXTRA_FLAGS) \
 			-serial stdio; \
@@ -412,6 +428,7 @@ run: image
 				$(QEMU_NET_FLAGS) \
 				$(QEMU_SHARE_FLAGS) \
 				$(QEMU_DISPLAY_FLAGS) \
+				$(QEMU_GPU_FLAGS) \
 				$(QEMU_EXIT_DEVICE_FLAGS) \
 				$(QEMU_EXTRA_FLAGS) \
 				-serial stdio; \
@@ -429,6 +446,7 @@ run: image
 				$(QEMU_NET_FLAGS) \
 				$(QEMU_SHARE_FLAGS) \
 				$(QEMU_DISPLAY_FLAGS) \
+				$(QEMU_GPU_FLAGS) \
 				$(QEMU_EXIT_DEVICE_FLAGS) \
 				$(QEMU_EXTRA_FLAGS) \
 				-serial stdio; \

@@ -9,6 +9,7 @@
 #include "fortify/systems/logging/log.h"
 #include "fortify/systems/pci/pci.h"
 #include "fortify/systems/filesystem/vfs.h"
+#include "fortify/systems/video/cursor.h"
 #include "fortify/systems/process/process.h"
 #include "fortify/systems/scheduler/scheduler.h"
 #include "fortify/systems/serial/serial.h"
@@ -68,6 +69,7 @@ static bool init_subsystems(void) {
     if (!init_subsystem("vfs", vfs_init)) return false;
     if (!init_subsystem("ports", port_manager_init)) return false;
     if (!init_subsystem("video", video_init)) return false;
+    if (!init_subsystem("cursor", cursor_init)) return false;
     if (!init_subsystem("renderer", renderer_init)) return false;
     if (!init_subsystem("compositor", compositor_init)) return false;
     if (!init_subsystem("networking", networking_init)) return false;

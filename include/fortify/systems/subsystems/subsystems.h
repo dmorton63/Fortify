@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "fortify/systems/video/cursor.h"
+
 typedef bool (*filesystem_sector_reader_t)(uint8_t source, uint32_t lba, uint8_t *out_sector);
 
 struct filesystem_root_entry {

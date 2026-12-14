@@ -1,6 +1,7 @@
 #include "fortify/systems/boot/boot.h"
 #include "fortify/systems/logging/log.h"
 #include "fortify/systems/video/renderer.h"
+#include "fortify/systems/video/cursor.h"
 #include "fortify/systems/subsystems/subsystems.h"
 
 namespace {
@@ -1713,6 +1714,8 @@ bool compositor_route_pointer(int32_t delta_x, int32_t delta_y, uint8_t buttons)
     g_pointer_x = static_cast<int32_t>(x);
     g_pointer_y = static_cast<int32_t>(y);
     g_pointer_visible = true;
+    cursor_set_position(g_pointer_x, g_pointer_y);
+    cursor_set_visible(true);
     const bool left_pressed = (buttons & 1U) != 0 && (g_pointer_buttons & 1U) == 0;
     g_pointer_buttons = buttons & 7U;
     if (!left_pressed) return true;
