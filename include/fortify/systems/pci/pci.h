@@ -13,6 +13,7 @@ struct pci_bar {
     bool is_io;
     bool is_64bit;
     bool prefetchable;
+    bool reserved;
 };
 
 struct pci_device {

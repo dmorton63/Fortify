@@ -129,7 +129,7 @@ bool pci_init(void) {
                                 (original & 0xfffffff0U);
                             entry.bars[bar].is_64bit = true;
                             entry.bars[bar].prefetchable = prefetchable;
-                            entry.bars[bar + 1] = entry.bars[bar];
+                            entry.bars[bar + 1].reserved = true;
                             bar += 2;
                             continue;
                         }
@@ -167,7 +167,7 @@ void pci_config_write32(uint8_t bus, uint8_t device, uint8_t function, uint8_t o
 
 bool pci_get_bar(const pci_device *device, uint8_t index, pci_bar *out_bar) {
     if (device == 0 || out_bar == 0 || index >= 6) return false;
-    if (device->bars[index].size == 0 && device->bars[index].address == 0) return false;
+    if (device->bars[index].address == 0 || device->bars[index].reserved) return false;
     *out_bar = device->bars[index];
     return true;
 }
