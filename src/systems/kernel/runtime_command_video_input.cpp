@@ -27,6 +27,7 @@ bool kernel_handle_video_input_runtime_command(const char *command, bool *runtim
         char fifo_max_hex[19];
         char fifo_next_hex[19];
         char fifo_stop_hex[19];
+        char on_readback_hex[19];
         kernel_format_hex64(packets_hex, input_mouse_packet_total());
         kernel_format_hex64(fifo_start_hex, cursor_fifo_start());
         kernel_format_hex64(fifo_size_hex, cursor_fifo_size());
@@ -34,6 +35,8 @@ bool kernel_handle_video_input_runtime_command(const char *command, bool *runtim
         kernel_format_hex64(fifo_max_hex, cursor_fifo_max());
         kernel_format_hex64(fifo_next_hex, cursor_fifo_next());
         kernel_format_hex64(fifo_stop_hex, cursor_fifo_stop());
+        kernel_format_hex64(on_readback_hex,
+                            cursor_hardware_on_readback() ? 1 : 0);
         serial_write(cursor_hardware_ready() ?
                      "[INFO] cursor: active=vmware-svga " :
                      cursor_hardware_available() ?
@@ -65,6 +68,8 @@ bool kernel_handle_video_input_runtime_command(const char *command, bool *runtim
         serial_write(fifo_next_hex);
         serial_write("/");
         serial_write(fifo_stop_hex);
+        serial_write(" on-readback=");
+        serial_write(on_readback_hex);
         serial_write("\n");
         console_write(cursor_hardware_ready() ?
                       "[INFO] cursor: active=vmware-svga " :
@@ -97,6 +102,8 @@ bool kernel_handle_video_input_runtime_command(const char *command, bool *runtim
         console_write(fifo_next_hex);
         console_write("/");
         console_write(fifo_stop_hex);
+        console_write(" on-readback=");
+        console_write(on_readback_hex);
         console_write("\n");
         return true;
     }

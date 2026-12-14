@@ -38,6 +38,7 @@ int32_t g_x = 0;
 int32_t g_y = 0;
 uint64_t g_move_total = 0;
 uint64_t g_update_total = 0;
+bool g_hardware_on_readback = false;
 const char *g_stage = "software-fallback";
 uint16_t g_io_base = 0;
 uint32_t g_fifo_start = 0;
@@ -303,9 +304,11 @@ bool cursor_init(void) {
                 if ((on_read & 1U) != 0) {
                     g_visible = true;
                     g_hardware_ready = true;
+                    g_hardware_on_readback = true;
                     g_stage = "cursor-enabled-hardware";
                 } else {
                     g_stage = "cursor-enable-failed";
+                    g_hardware_on_readback = false;
                 }
             }
         }
@@ -398,4 +401,8 @@ uint32_t cursor_fifo_next(void) {
 
 uint32_t cursor_fifo_stop(void) {
     return g_fifo ? g_fifo[kSvgaFifoStop] : 0;
+}
+
+bool cursor_hardware_on_readback(void) {
+    return g_hardware_on_readback;
 }
