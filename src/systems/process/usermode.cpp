@@ -1,6 +1,7 @@
 #include "fortify/systems/process/usermode.h"
 #include "fortify/systems/serial/serial.h"
 #include "fortify/systems/interrupts/interrupts.h"
+#include "fortify/systems/memory/memory.h"
 #include <stddef.h>
 
 namespace {
@@ -42,6 +43,39 @@ bool g_smoke_complete = false;
 uint64_t g_smoke_exit_code = 0;
 
 constexpr uint16_t kTssSelector = 0x30;
+constexpr uint64_t kRing3CodeVirtual = 0x400000ULL;
+constexpr uint64_t kRing3StackVirtual = 0x401000ULL;
+constexpr uint64_t kPresent = 1ULL;
+constexpr uint64_t kWritable = 1ULL << 1U;
+constexpr uint64_t kUser = 1ULL << 2U;
+
+bool map_ring3_int3_page(void) {
+    if (!vmm_ready() || !pmm_ready()) return false;
+    uint64_t code_phys = 0;
+    uint64_t stack_phys = 0;
+    if (!pmm_alloc_frame(&code_phys) ||
+        !pmm_alloc_frame(&stack_phys)) {
+        if (code_phys != 0) pmm_free_frame(code_phys);
+        return false;
+    }
+    if (!vmm_map_page(kRing3CodeVirtual, code_phys, kPresent | kUser) ||
+        !vmm_map_page(kRing3StackVirtual, stack_phys,
+                      kPresent | kWritable | kUser)) {
+        pmm_free_frame(code_phys);
+        pmm_free_frame(stack_phys);
+        return false;
+    }
+    const uint64_t hhdm = vmm_hhdm_offset();
+    if (hhdm == 0) return false;
+    uint8_t *code = reinterpret_cast<uint8_t *>(hhdm + code_phys);
+    code[0] = 0xcc; // int3
+    code[1] = 0x90; // nop
+    code[2] = 0xeb;
+    code[3] = 0xfe; // jmp $
+    uint64_t *stack = reinterpret_cast<uint64_t *>(hhdm + stack_phys);
+    for (uint64_t i = 0; i < 512; i++) stack[i] = 0;
+    return true;
+}
 
 void write_hex64(uint64_t value) {
     static const char kHex[] = "0123456789abcdef";
@@ -119,7 +153,7 @@ bool usermode_init(void) {
 }
 
 bool usermode_enter_smoke(void) {
-    if (!g_ready) return false;
+    if (!g_ready || !map_ring3_int3_page()) return false;
     gdtr64 table = {};
     table.limit = static_cast<uint16_t>(sizeof(g_gdt) - 1);
     table.base = reinterpret_cast<uint64_t>(&g_gdt[0]);
@@ -185,6 +219,20 @@ bool usermode_enter_smoke(void) {
     serial_write("[INFO] process: GDT/TSS readback pass\n");
     g_smoke_complete = true;
     g_smoke_exit_code = 0;
+
+    serial_write("[INFO] process: entering ring-3 int3 probe\n");
+    __asm__ volatile (
+        "pushq $0x23\n"
+        "pushq $0x401ff8\n"
+        "pushq $0x2\n"
+        "pushq $0x2b\n"
+        "pushq $0x400000\n"
+        "iretq\n"
+        :
+        :
+        : "memory");
+
+    for (;;) __asm__ volatile ("hlt");
     return true;
 }
 

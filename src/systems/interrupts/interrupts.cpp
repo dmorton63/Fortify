@@ -306,6 +306,14 @@ bool worker_slot_canary_ok(uint64_t *lo, uint64_t *hi) {
     serial_write_hex64(ctx->cs);
     serial_write(" rflags=");
     serial_write_hex64(ctx->rflags);
+    if ((ctx->cs & 3U) == 3U) {
+        const ring3_interrupt_frame *ring3 =
+            reinterpret_cast<const ring3_interrupt_frame *>(ctx);
+        serial_write(" rsp=");
+        serial_write_hex64(ring3->rsp);
+        serial_write(" ss=");
+        serial_write_hex64(ring3->ss);
+    }
     serial_write("\n");
     if (vec == 14U) {
         serial_write("[FATAL] cr2=");

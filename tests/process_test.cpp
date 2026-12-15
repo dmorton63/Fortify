@@ -8,6 +8,10 @@ void log_info(const char *) {}
 bool scheduler_yield(void) { return true; }
 
 int main() {
+    static_assert(sizeof(ring3_interrupt_frame) == 176);
+    static_assert(offsetof(ring3_interrupt_frame, rsp) == 160);
+    static_assert(offsetof(ring3_interrupt_frame, ss) == 168);
+
     assert(process_init());
     assert(process_count() == 1);
     assert(process_current_pid() == 1);

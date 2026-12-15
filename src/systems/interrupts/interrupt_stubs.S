@@ -215,7 +215,12 @@ isr\num:
 ISR_NOERR 0
 ISR_NOERR 1
 ISR_NOERR 2
-ISR_NOERR 3
+.global isr3
+isr3:
+    movw $0x3f8, %dx
+    movb $0x33, %al
+    outb %al, %dx
+    iretq
 ISR_NOERR 4
 ISR_NOERR 5
 ISR_NOERR 6
