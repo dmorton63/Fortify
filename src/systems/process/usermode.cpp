@@ -1,8 +1,11 @@
 #include "fortify/systems/process/usermode.h"
 #include "fortify/systems/serial/serial.h"
+#include <stddef.h>
 
 namespace {
-struct tss64 {
+extern "C" uint8_t irq_dispatch_stack_top;
+
+struct __attribute__((packed)) tss64 {
     uint32_t reserved0;
     uint64_t rsp0;
     uint64_t rsp1;
@@ -19,6 +22,12 @@ struct tss64 {
     uint16_t reserved3;
     uint16_t iopb;
 };
+static_assert(offsetof(tss64, rsp0) == 4, "TSS RSP0 offset mismatch");
+static_assert(offsetof(tss64, rsp1) == 12, "TSS RSP1 offset mismatch");
+static_assert(offsetof(tss64, rsp2) == 20, "TSS RSP2 offset mismatch");
+static_assert(offsetof(tss64, ist1) == 36, "TSS IST1 offset mismatch");
+static_assert(offsetof(tss64, ist2) == 44, "TSS IST2 offset mismatch");
+static_assert(sizeof(tss64) == 104, "TSS64 size mismatch");
 
 struct gdtr64 {
     uint16_t limit;
@@ -27,24 +36,37 @@ struct gdtr64 {
 
 alignas(16) uint64_t g_gdt[8] = {};
 alignas(16) tss64 g_tss = {};
-alignas(16) uint64_t g_rsp0_stack[512] = {};
 bool g_ready = false;
 bool g_smoke_complete = false;
 uint64_t g_smoke_exit_code = 0;
 
 constexpr uint16_t kTssSelector = 0x30;
 
+void write_hex64(uint64_t value) {
+    static const char kHex[] = "0123456789abcdef";
+    char out[19] = "0x0000000000000000";
+    for (uint64_t i = 0; i < 16; i++) {
+        out[17 - i] = kHex[value & 0xfULL];
+        value >>= 4;
+    }
+    serial_write(out);
+}
+
 uint64_t gdt_code_descriptor(uint8_t dpl) {
-    return (static_cast<uint64_t>(dpl & 3U) << 45U) |
+    return 0xffffULL |
+           (static_cast<uint64_t>(dpl & 3U) << 45U) |
            (1ULL << 47U) | // Present
            (1ULL << 44U) | // Code/data
            (1ULL << 43U) | // Executable
            (1ULL << 41U) | // Readable
+           (0x0fULL << 48U) |
+           (1ULL << 52U) | // Available
            (1ULL << 53U);
 }
 
 uint64_t gdt_data_descriptor(uint8_t dpl) {
-    return (static_cast<uint64_t>(dpl & 3U) << 45U) |
+    return 0xffffULL |
+           (static_cast<uint64_t>(dpl & 3U) << 45U) |
            (1ULL << 47U) | // Present
            (1ULL << 44U) | // Code/data
            (1ULL << 41U) | // Writable
@@ -75,16 +97,24 @@ bool usermode_init(void) {
     g_gdt[5] = gdt_code_descriptor(3);
 
     g_tss.reserved0 = 0;
-    g_tss.rsp0 = reinterpret_cast<uint64_t>(&g_rsp0_stack[512]);
+    g_tss.rsp0 = reinterpret_cast<uint64_t>(&irq_dispatch_stack_top);
     g_tss.rsp1 = g_tss.rsp0;
     g_tss.rsp2 = g_tss.rsp0;
+    g_tss.ist1 = reinterpret_cast<uint64_t>(&irq_dispatch_stack_top);
+    g_tss.ist2 = reinterpret_cast<uint64_t>(&irq_dispatch_stack_top);
     g_tss.iopb = sizeof(tss64);
     set_tss_descriptor(reinterpret_cast<uint64_t>(&g_tss),
                        sizeof(tss64) - 1);
 
-    g_ready = true;
-    serial_write("[INFO] usermode: GDT/TSS descriptors prepared; runtime load smoke guarded.\n");
-    return true;
+    g_ready = g_tss.rsp0 != 0 &&
+              g_tss.ist1 != 0 &&
+              g_tss.ist2 != 0;
+    if (g_ready) {
+        serial_write("[INFO] usermode: GDT/TSS descriptors prepared; runtime load smoke guarded.\n");
+    } else {
+        serial_write("[WARN] usermode: TSS kernel stacks unavailable\n");
+    }
+    return g_ready;
 }
 
 bool usermode_enter_smoke(void) {
@@ -94,6 +124,43 @@ bool usermode_enter_smoke(void) {
     table.base = reinterpret_cast<uint64_t>(&g_gdt[0]);
     __asm__ volatile ("lgdt %0" : : "m"(table));
     __asm__ volatile ("ltr %0" : : "r"(kTssSelector));
+
+    gdtr64 loaded = {};
+    __asm__ volatile ("sgdt %0" : "=m"(loaded));
+    uint16_t tr = 0;
+    __asm__ volatile ("str %0" : "=r"(tr));
+
+    const bool gdt_ok =
+        loaded.limit == table.limit &&
+        loaded.base == table.base;
+    const bool tr_ok = tr == kTssSelector;
+    const bool tss_rsp_ok = g_tss.rsp0 != 0;
+
+    serial_write("[INFO] process: GDT/SGDT limit=");
+    write_hex64(loaded.limit);
+    serial_write(" base=");
+    write_hex64(loaded.base);
+    serial_write(" tr=");
+    write_hex64(tr);
+    serial_write(" rsp0=");
+    write_hex64(g_tss.rsp0);
+    serial_write("\n");
+    serial_write("[TRACE] process: GDT entries user-data=");
+    write_hex64(g_gdt[4]);
+    serial_write(" user-code=");
+    write_hex64(g_gdt[5]);
+    serial_write(" tss0=");
+    write_hex64(g_gdt[6]);
+    serial_write(" tss1=");
+    write_hex64(g_gdt[7]);
+    serial_write("\n");
+
+    if (!gdt_ok || !tr_ok || !tss_rsp_ok) {
+        serial_write("[WARN] process: descriptor readback failed\n");
+        return false;
+    }
+
+    serial_write("[INFO] process: GDT/TSS readback pass\n");
     g_smoke_complete = true;
     g_smoke_exit_code = 0;
     return true;

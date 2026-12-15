@@ -206,7 +206,8 @@ void io_wait(void) {
     outb(0x80, 0);
 }
 
-void set_gate(uint8_t vector, void *handler, uint16_t selector, uint8_t type_attr) {
+void set_gate(uint8_t vector, void *handler, uint16_t selector,
+              uint8_t type_attr) {
     uint64_t addr = reinterpret_cast<uint64_t>(handler);
     idt_entry &entry = g_idt[vector];
     entry.offset_low = static_cast<uint16_t>(addr & 0xFFFF);
@@ -597,6 +598,7 @@ bool interrupts_init(void) {
     for (uint8_t i = 0; i < 32; i++) {
         set_gate(i, k_exception_stubs[i], code_selector, 0x8e);
     }
+    set_gate(3, k_exception_stubs[3], code_selector, 0xee);
     for (uint8_t i = 0; i < 16; i++) {
         set_gate(static_cast<uint8_t>(kIrqBase + i), k_irq_stubs[i], code_selector, 0x8e);
     }
