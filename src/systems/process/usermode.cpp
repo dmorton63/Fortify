@@ -1,5 +1,6 @@
 #include "fortify/systems/process/usermode.h"
 #include "fortify/systems/serial/serial.h"
+#include "fortify/systems/interrupts/interrupts.h"
 #include <stddef.h>
 
 namespace {
@@ -122,8 +123,29 @@ bool usermode_enter_smoke(void) {
     gdtr64 table = {};
     table.limit = static_cast<uint16_t>(sizeof(g_gdt) - 1);
     table.base = reinterpret_cast<uint64_t>(&g_gdt[0]);
+
+    __asm__ volatile ("cli");
     __asm__ volatile ("lgdt %0" : : "m"(table));
     __asm__ volatile ("ltr %0" : : "r"(kTssSelector));
+
+    interrupts_load_usermode_gates();
+
+    __asm__ volatile (
+        "mov $0x10, %%ax\n"
+        "mov %%ax, %%ds\n"
+        "mov %%ax, %%es\n"
+        "mov %%ax, %%ss\n"
+        "mov %%ax, %%fs\n"
+        "mov %%ax, %%gs\n"
+        "pushq $0x08\n"
+        "leaq 1f(%%rip), %%rax\n"
+        "pushq %%rax\n"
+        "lretq\n"
+        "1:\n"
+        "sti\n"
+        :
+        :
+        : "rax", "memory");
 
     gdtr64 loaded = {};
     __asm__ volatile ("sgdt %0" : "=m"(loaded));

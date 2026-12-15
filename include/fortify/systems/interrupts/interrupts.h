@@ -58,5 +58,6 @@ static_assert(offsetof(interrupt_stack_image, vector) == (15 * sizeof(uint64_t))
 static_assert(offsetof(interrupt_stack_image, rip) == (17 * sizeof(uint64_t)), "interrupt_stack_image rip offset mismatch");
 
 void interrupts_log_delivery_invariants(const char *tag);
+void interrupts_load_usermode_gates(void);
 
 #endif

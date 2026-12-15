@@ -646,6 +646,23 @@ void interrupts_load_idt_for_current_cpu(void) {
     __asm__ volatile ("lidt %0" : : "m"(table));
 }
 
+void interrupts_load_usermode_gates(void) {
+    for (uint8_t i = 0; i < 32; i++) {
+        set_gate(i, k_exception_stubs[i], 0x08, 0x8e);
+    }
+    set_gate(3, k_exception_stubs[3], 0x08, 0xee);
+    for (uint8_t i = 0; i < 16; i++) {
+        set_gate(static_cast<uint8_t>(kIrqBase + i),
+                 k_irq_stubs[i], 0x08, 0x8e);
+    }
+    const uint8_t kick_vector = smp_ipi_kick_vector();
+    if (kick_vector < kIrqBase || kick_vector >= (kIrqBase + 16)) {
+        set_gate(kick_vector, reinterpret_cast<void *>(isr96), 0x08, 0x8e);
+    }
+    set_gate(128, reinterpret_cast<void *>(isr128), 0x08, 0xee);
+    interrupts_load_idt_for_current_cpu();
+}
+
 uint64_t timer_ticks(void) {
     return g_timer_ticks;
 }
