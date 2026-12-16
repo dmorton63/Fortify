@@ -41,5 +41,6 @@ uint64_t process_spawn_total(void);
 uint64_t process_exit_total(void);
 bool process_get_info(uint64_t pid, process_info *out_info);
 uint64_t process_syscall(interrupt_frame *frame);
+extern "C" uint64_t process_syscall_getpid(void);
 
 #endif

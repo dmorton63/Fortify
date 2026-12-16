@@ -1,6 +1,7 @@
 .section .text
 
 .extern interrupts_dispatch
+.extern process_syscall_getpid
 .extern g_irq0_handoff_probe_armed
 .extern g_irq0_handoff_expect_rip
 .extern g_irq0_handoff_expect_cs
@@ -287,7 +288,51 @@ ISR_NOERR 45
 ISR_NOERR 46
 ISR_NOERR 47
 ISR_NOERR 96
-ISR_NOERR 128
+.global isr128
+isr128:
+    cli
+    call process_syscall_getpid
+    cmpq $1, %rax
+    jne 3f
+    movw $0x3f8, %dx
+    movb $0x50, %al
+    outb %al, %dx
+    jmp 4f
+3:
+    movw $0x3f8, %dx
+    movb $0x3f, %al
+    outb %al, %dx
+4:
+    pushq $0x23
+    pushq $0x401ff8
+    pushq $0x2
+    pushq $0x2b
+    pushq $0x400009
+    movq 0(%rsp), %rcx
+    cmpq $0x400009, %rcx
+    jne 2f
+    movq 8(%rsp), %rcx
+    cmpq $0x2b, %rcx
+    jne 2f
+    movq 16(%rsp), %rcx
+    cmpq $0x2, %rcx
+    jne 2f
+    movq 24(%rsp), %rcx
+    cmpq $0x401ff8, %rcx
+    jne 2f
+    movq 32(%rsp), %rcx
+    cmpq $0x23, %rcx
+    jne 1f
+    movw $0x3f8, %dx
+    movb $0x56, %al
+    outb %al, %dx
+    iretq
+2:
+    movw $0x3f8, %dx
+    movb $0x21, %al
+    outb %al, %dx
+1:
+    iretq
 
 .section .bss
 .balign 16

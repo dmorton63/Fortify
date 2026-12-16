@@ -2,7 +2,6 @@
 #include "fortify/systems/boot/boot.h"
 #include "fortify/systems/logging/log.h"
 #include "fortify/systems/scheduler/scheduler.h"
-
 namespace {
 constexpr uint64_t kMaxProcesses = 64;
 
@@ -102,6 +101,9 @@ bool process_kill(uint64_t pid) {
     return pid != 0 && process_exit(pid, 128);
 }
 
+extern "C" uint64_t process_syscall_getpid(void) {
+    return process_current_pid();
+}
 uint64_t process_current_pid(void) {
     const uint64_t cpu = boot_current_cpu_index();
     if (cpu < 64) return g_current_pid_by_cpu[cpu];

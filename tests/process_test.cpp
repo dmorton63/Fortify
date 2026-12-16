@@ -15,6 +15,7 @@ int main() {
     assert(process_init());
     assert(process_count() == 1);
     assert(process_current_pid() == 1);
+    assert(process_syscall_getpid() == 1);
 
     const uint64_t pid = process_spawn("worker", 0);
     assert(pid == 2);
