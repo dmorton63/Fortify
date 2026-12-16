@@ -143,7 +143,7 @@ void serial_init(void) {
     g_serial_ready = true;
 }
 
-void serial_write(const char *text) {
+extern "C" void serial_write(const char *text) {
     if (text == 0) {
         return;
     }

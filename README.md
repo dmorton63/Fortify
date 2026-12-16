@@ -373,7 +373,7 @@ While `make run` is active (`-serial stdio`), you can type runtime commands:
 - `process-exit <pid> [status]` (mark a process zombie)
 - `process-wait <pid>` (reap a zombie process)
 - `process-smoke` (spawn, exit, and reap a test process)
-- `process-user-smoke` (run the guarded ring-3 getpid syscall smoke)
+- `process-user-smoke` (run the guarded ring-3 getpid syscall smoke; success reports `P`, `V`, and a serial getpid line)
 - `renderer-stats` (show active renderer backend and fill/blit/pixel counters)
 - `cursor-stats` (show cursor backend, VMware SVGA detection, position, visibility, move/update count, packet count, and transport stage)
 - `cursor-validate` (pass/fail hardware ON, visibility, packet/move parity, and position state)

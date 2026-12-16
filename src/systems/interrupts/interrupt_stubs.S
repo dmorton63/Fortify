@@ -1,7 +1,7 @@
 .section .text
 
 .extern interrupts_dispatch
-.extern process_syscall_getpid
+.extern serial_write
 .extern process_syscall_getpid
 .extern g_irq0_handoff_probe_armed
 .extern g_irq0_handoff_expect_rip
@@ -293,6 +293,8 @@ ISR_NOERR 96
 isr128:
     cli
     call process_syscall_getpid
+    leaq kRing3GetPidMsg(%rip), %rdi
+    call serial_write
     cmpq $1, %rax
     jne 3f
     movw $0x3f8, %dx
@@ -334,6 +336,10 @@ isr128:
     outb %al, %dx
 1:
     iretq
+
+.section .rodata
+kRing3GetPidMsg:
+    .asciz "[INFO] process: ring-3 int 0x80 getpid pass\n"
 
 .section .bss
 .balign 16
