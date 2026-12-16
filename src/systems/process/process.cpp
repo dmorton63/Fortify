@@ -104,6 +104,7 @@ bool process_kill(uint64_t pid) {
 extern "C" uint64_t process_syscall_getpid(void) {
     return process_current_pid();
 }
+
 uint64_t process_current_pid(void) {
     const uint64_t cpu = boot_current_cpu_index();
     if (cpu < 64) return g_current_pid_by_cpu[cpu];

@@ -2,6 +2,7 @@
 
 .extern interrupts_dispatch
 .extern process_syscall_getpid
+.extern process_syscall_getpid
 .extern g_irq0_handoff_probe_armed
 .extern g_irq0_handoff_expect_rip
 .extern g_irq0_handoff_expect_cs
