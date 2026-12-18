@@ -38,6 +38,7 @@ struct gdtr64 {
 
 alignas(16) uint64_t g_gdt[8] = {};
 alignas(16) tss64 g_tss = {};
+alignas(16) uint8_t g_ring3_kernel_entry_stack[16384] = {};
 bool g_ready = false;
 bool g_smoke_complete = false;
 uint64_t g_smoke_exit_code = 0;
@@ -142,7 +143,8 @@ bool usermode_init(void) {
     g_gdt[5] = gdt_code_descriptor(3);
 
     g_tss.reserved0 = 0;
-    g_tss.rsp0 = reinterpret_cast<uint64_t>(&irq_dispatch_stack_top);
+    g_tss.rsp0 = reinterpret_cast<uint64_t>(
+        &g_ring3_kernel_entry_stack[sizeof(g_ring3_kernel_entry_stack)]);
     g_tss.rsp1 = g_tss.rsp0;
     g_tss.rsp2 = g_tss.rsp0;
     g_tss.ist1 = reinterpret_cast<uint64_t>(&irq_dispatch_stack_top);
