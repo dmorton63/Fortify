@@ -373,7 +373,7 @@ While `make run` is active (`-serial stdio`), you can type runtime commands:
 - `process-exit <pid> [status]` (mark a process zombie)
 - `process-wait <pid>` (reap a zombie process)
 - `process-smoke` (spawn, exit, and reap a test process)
-- `process-user-smoke` (run the guarded ring-3 getpid syscall probe using a dedicated kernel-entry stack; `P` confirms the kernel result, `V` validates the hardware return frame, and `3` confirms ring 3 received PID 1; this separate syscall stub does not exercise common interrupt dispatch)
+- `process-user-smoke` (run the guarded ring-3 getpid syscall probe and return to the terminal; `P` confirms the kernel result, `V` validates the hardware return frame, and `3` confirms the ring-3 completion trap; this separate syscall stub does not exercise common interrupt dispatch)
 - `renderer-stats` (show active renderer backend and fill/blit/pixel counters)
 - `cursor-stats` (show cursor backend, VMware SVGA detection, position, visibility, move/update count, packet count, and transport stage)
 - `cursor-validate` (pass/fail hardware ON, visibility, packet/move parity, and position state)
@@ -579,7 +579,7 @@ When migration validation is inactive, `smp: self-test migration=` reports `pass
 - `make limine-binaries` - fetch/build Limine artifacts into `build/limine-binaries`
 - `make image` - build bootable ISO (auto-fetches Limine binaries if needed)
 - `make image-stress` - build bootable ISO with AP stress mode enabled
-- `make test-process-user-smoke` - build the image and verify the ring-3 getpid probe in headless QEMU
+- `make test-process-user-smoke` - verify repeated ring-3 getpid probes and subsequent terminal commands in headless QEMU
 - `make usb-image` - build USB-bootable ISO artifact (`build/fortify-usb.iso`)
 - `make usb-image-stress` - build USB-bootable ISO artifact with AP stress mode enabled
 - `make run` - build and run in QEMU

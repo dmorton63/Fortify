@@ -4,6 +4,9 @@
 #include "fortify/systems/memory/memory.h"
 #include <stddef.h>
 
+extern "C" uint64_t ring3_smoke_enter(void);
+extern "C" volatile uint64_t g_ring3_smoke_frame_valid;
+
 namespace {
 extern "C" uint8_t irq_dispatch_stack_top;
 
@@ -39,8 +42,11 @@ struct gdtr64 {
 alignas(16) uint64_t g_gdt[8] = {};
 alignas(16) tss64 g_tss = {};
 alignas(16) uint8_t g_ring3_kernel_entry_stack[16384] = {};
+alignas(16) uint8_t g_restore_gdt[65536] = {};
 bool g_ready = false;
 bool g_smoke_complete = false;
+bool g_ring3_mapped = false;
+uint32_t g_smoke_active = 0;
 uint64_t g_smoke_exit_code = 0;
 
 constexpr uint16_t kTssSelector = 0x30;
@@ -49,8 +55,22 @@ constexpr uint64_t kRing3StackVirtual = 0x401000ULL;
 constexpr uint64_t kPresent = 1ULL;
 constexpr uint64_t kWritable = 1ULL << 1U;
 constexpr uint64_t kUser = 1ULL << 2U;
+constexpr uint32_t kMsrFsBase = 0xc0000100U;
+constexpr uint32_t kMsrGsBase = 0xc0000101U;
+
+uint64_t read_msr(uint32_t msr) {
+    uint32_t lo = 0, hi = 0;
+    __asm__ volatile ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
+    return (static_cast<uint64_t>(hi) << 32U) | lo;
+}
+
+void write_msr(uint32_t msr, uint64_t value) {
+    __asm__ volatile ("wrmsr" : : "c"(msr), "a"(static_cast<uint32_t>(value)),
+                      "d"(static_cast<uint32_t>(value >> 32U)) : "memory");
+}
 
 bool map_ring3_syscall_page(void) {
+    if (g_ring3_mapped) return true;
     if (!vmm_ready() || !pmm_ready()) return false;
     uint64_t code_phys = 0;
     uint64_t stack_phys = 0;
@@ -59,17 +79,25 @@ bool map_ring3_syscall_page(void) {
         if (code_phys != 0) pmm_free_frame(code_phys);
         return false;
     }
-    if (!vmm_map_page(kRing3CodeVirtual, code_phys, kPresent | kUser) ||
-        !vmm_map_page(kRing3StackVirtual, stack_phys,
-                      kPresent | kWritable | kUser)) {
+    if (!vmm_map_page(kRing3CodeVirtual, code_phys, kPresent | kUser)) {
         pmm_free_frame(code_phys);
+        pmm_free_frame(stack_phys);
+        return false;
+    }
+    if (!vmm_map_page(kRing3StackVirtual, stack_phys,
+                      kPresent | kWritable | kUser)) {
+        if (vmm_unmap_page(kRing3CodeVirtual)) {
+            pmm_free_frame(code_phys);
+        } else {
+            serial_write("[WARN] usermode: unable to unmap failed probe code page\n");
+        }
         pmm_free_frame(stack_phys);
         return false;
     }
     const uint64_t hhdm = vmm_hhdm_offset();
     if (hhdm == 0) return false;
     uint8_t *code = reinterpret_cast<uint8_t *>(hhdm + code_phys);
-    // getpid; compare the returned PID, then int3 on success or ud2 on failure.
+    // getpid; pass the comparison result in EBX to the int3 completion trap.
     code[0] = 0x48;
     code[1] = 0xc7;
     code[2] = 0xc0;
@@ -83,15 +111,16 @@ bool map_ring3_syscall_page(void) {
     code[10] = 0x83;
     code[11] = 0xf8;
     code[12] = 0x01;
-    code[13] = 0x75;
-    code[14] = 0x03;
-    code[15] = 0xcc;
-    code[16] = 0xeb;
-    code[17] = 0xfe;
-    code[18] = 0x0f;
-    code[19] = 0x0b;
+    code[13] = 0x0f;
+    code[14] = 0x95;
+    code[15] = 0xc3;
+    code[16] = 0x0f;
+    code[17] = 0xb6;
+    code[18] = 0xdb;
+    code[19] = 0xcc;
     uint64_t *stack = reinterpret_cast<uint64_t *>(hhdm + stack_phys);
     for (uint64_t i = 0; i < 512; i++) stack[i] = 0;
+    g_ring3_mapped = true;
     return true;
 }
 
@@ -136,6 +165,25 @@ void set_tss_descriptor(uint64_t base, uint32_t limit) {
                (((base >> 24) & 0xffULL) << 56);
     g_gdt[7] = (base >> 32) & 0xffffffffULL;
 }
+
+bool prepare_tss_restore(const gdtr64 &original, uint16_t selector) {
+    if ((selector & 7U) != 0 || selector == 0 ||
+        static_cast<uint32_t>(selector) + 15U > original.limit) {
+        return false;
+    }
+    const uint8_t *descriptor =
+        reinterpret_cast<const uint8_t *>(original.base + selector);
+    const uint8_t type = descriptor[5] & 0x0fU;
+    if ((descriptor[5] & 0x90U) != 0x80U || (type != 9U && type != 11U)) {
+        return false;
+    }
+    for (uint16_t i = 0; i < 16; i++) {
+        g_restore_gdt[selector + i] = descriptor[i];
+    }
+    // LTR requires an available TSS descriptor, even if the original is busy.
+    g_restore_gdt[selector + 5U] &= ~0x02U;
+    return true;
+}
 }
 
 bool usermode_init(void) {
@@ -172,12 +220,48 @@ bool usermode_init(void) {
 }
 
 bool usermode_enter_smoke(void) {
-    if (!g_ready || !map_ring3_syscall_page()) return false;
+    if (__atomic_exchange_n(&g_smoke_active, 1, __ATOMIC_ACQUIRE) != 0) {
+        serial_write("[WARN] process: usermode smoke already active\n");
+        return false;
+    }
+    if (!g_ready || !map_ring3_syscall_page()) {
+        serial_write("[WARN] process: usermode smoke pages unavailable\n");
+        __atomic_store_n(&g_smoke_active, 0, __ATOMIC_RELEASE);
+        return false;
+    }
+    g_smoke_complete = false;
+    g_smoke_exit_code = 1;
+    g_ring3_smoke_frame_valid = 0;
+
+    uint64_t original_flags = 0;
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(original_flags) : : "memory");
+    gdtr64 original_gdt = {};
+    gdtr64 original_idt = {};
+    uint16_t original_cs = 0, original_ss = 0, original_ds = 0;
+    uint16_t original_es = 0, original_fs = 0, original_gs = 0, original_tr = 0;
+    __asm__ volatile ("sgdt %0" : "=m"(original_gdt));
+    __asm__ volatile ("sidt %0" : "=m"(original_idt));
+    __asm__ volatile ("mov %%cs, %0" : "=r"(original_cs));
+    __asm__ volatile ("mov %%ss, %0" : "=r"(original_ss));
+    __asm__ volatile ("mov %%ds, %0" : "=r"(original_ds));
+    __asm__ volatile ("mov %%es, %0" : "=r"(original_es));
+    __asm__ volatile ("mov %%fs, %0" : "=r"(original_fs));
+    __asm__ volatile ("mov %%gs, %0" : "=r"(original_gs));
+    __asm__ volatile ("str %0" : "=r"(original_tr));
+    const uint64_t original_fs_base = read_msr(kMsrFsBase);
+    const uint64_t original_gs_base = read_msr(kMsrGsBase);
+    if (!prepare_tss_restore(original_gdt, original_tr)) {
+        serial_write("[WARN] process: original task register cannot be restored\n");
+        __atomic_store_n(&g_smoke_active, 0, __ATOMIC_RELEASE);
+        if ((original_flags & (1ULL << 9U)) != 0) __asm__ volatile ("sti" : : : "memory");
+        return false;
+    }
+
     gdtr64 table = {};
     table.limit = static_cast<uint16_t>(sizeof(g_gdt) - 1);
     table.base = reinterpret_cast<uint64_t>(&g_gdt[0]);
 
-    __asm__ volatile ("cli");
+    set_tss_descriptor(reinterpret_cast<uint64_t>(&g_tss), sizeof(tss64) - 1);
     __asm__ volatile ("lgdt %0" : : "m"(table));
     __asm__ volatile ("ltr %0" : : "r"(kTssSelector));
 
@@ -195,7 +279,6 @@ bool usermode_enter_smoke(void) {
         "pushq %%rax\n"
         "lretq\n"
         "1:\n"
-        "sti\n"
         :
         :
         : "rax", "memory");
@@ -230,29 +313,58 @@ bool usermode_enter_smoke(void) {
     write_hex64(g_gdt[7]);
     serial_write("\n");
 
+    bool ok = false;
     if (!gdt_ok || !tr_ok || !tss_rsp_ok) {
         serial_write("[WARN] process: descriptor readback failed\n");
-        return false;
+    } else {
+        serial_write("[INFO] process: GDT/TSS readback pass\n");
+        serial_write("[INFO] process: entering ring-3 syscall probe\n");
+        g_smoke_exit_code = ring3_smoke_enter();
+        g_smoke_complete = true;
+        if (g_ring3_smoke_frame_valid == 0 && g_smoke_exit_code == 0) {
+            g_smoke_exit_code = 1;
+        }
+        ok = g_smoke_exit_code == 0;
     }
 
-    serial_write("[INFO] process: GDT/TSS readback pass\n");
-    g_smoke_complete = true;
-    g_smoke_exit_code = 0;
-
-    serial_write("[INFO] process: entering ring-3 syscall probe\n");
     __asm__ volatile (
-        "pushq $0x23\n"
-        "pushq $0x401ff8\n"
-        "pushq $0x2\n"
-        "pushq $0x2b\n"
-        "pushq $0x400000\n"
-        "iretq\n"
+        "lgdt %0\n"
+        "pushq %1\n"
+        "leaq 1f(%%rip), %%rax\n"
+        "pushq %%rax\n"
+        "lretq\n"
+        "1:\n"
         :
+        : "m"(original_gdt), "r"(static_cast<uint64_t>(original_cs))
+        : "rax", "memory");
+    __asm__ volatile (
+        "movw %0, %%ss\n"
+        "movw %1, %%ds\n"
+        "movw %2, %%es\n"
+        "movw %3, %%fs\n"
+        "movw %4, %%gs\n"
         :
+        : "r"(original_ss), "r"(original_ds), "r"(original_es),
+          "r"(original_fs), "r"(original_gs)
+        : "memory");
+    write_msr(kMsrFsBase, original_fs_base);
+    write_msr(kMsrGsBase, original_gs_base);
+    gdtr64 restore_gdt = {};
+    restore_gdt.limit = static_cast<uint16_t>(original_tr + 15U);
+    restore_gdt.base = reinterpret_cast<uint64_t>(&g_restore_gdt[0]);
+    // Restore TR through a private available descriptor without modifying the boot GDT.
+    __asm__ volatile (
+        "lgdt %0\n"
+        "ltr %1\n"
+        "lgdt %2\n"
+        "lidt %3\n"
+        :
+        : "m"(restore_gdt), "r"(original_tr), "m"(original_gdt), "m"(original_idt)
         : "memory");
 
-    for (;;) __asm__ volatile ("hlt");
-    return true;
+    __atomic_store_n(&g_smoke_active, 0, __ATOMIC_RELEASE);
+    if ((original_flags & (1ULL << 9U)) != 0) __asm__ volatile ("sti" : : : "memory");
+    return ok;
 }
 
 bool usermode_ready(void) {

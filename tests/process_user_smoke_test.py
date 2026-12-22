@@ -22,8 +22,8 @@ def main():
     selector.register(process.stdout, selectors.EVENT_READ)
     deadline = time.monotonic() + 60
 
-    def wait_for(marker):
-        while marker not in output:
+    def wait_for(marker, count=1):
+        while output.count(marker) < count:
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not selector.select(remaining):
                 raise RuntimeError(f"timed out waiting for {marker!r}")
@@ -36,14 +36,23 @@ def main():
 
     try:
         wait_for(b"smp: self-test migration=")
-        for byte in b"process-user-smoke\n":
+        for count in (1, 2):
+            for byte in b"process-user-smoke\n":
+                process.stdin.write(bytes([byte]))
+                process.stdin.flush()
+                time.sleep(0.02)
+            deadline = time.monotonic() + 10
+            wait_for(b"PV3", count)
+            wait_for(b"[INFO] process: usermode smoke pass", count)
+            if output.count(b"ring-3 int 0x80 getpid result is 1") < count:
+                raise RuntimeError("getpid result was not reported")
+        for byte in b"process-smoke\n":
             process.stdin.write(bytes([byte]))
             process.stdin.flush()
             time.sleep(0.02)
-        wait_for(b"PV3")
-        if b"ring-3 int 0x80 getpid result is 1" not in output:
-            raise RuntimeError("getpid result was not reported")
-        print("PASS: ring-3 getpid result, hardware frame, and user return")
+        deadline = time.monotonic() + 10
+        wait_for(b"[INFO] process: smoke pass")
+        print("PASS: ring-3 smoke returns twice and terminal remains responsive")
     except (BrokenPipeError, OSError, RuntimeError) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         print(output.decode(errors="replace"), file=sys.stderr)

@@ -219,6 +219,18 @@ ISR_NOERR 1
 ISR_NOERR 2
 .global isr3
 isr3:
+    cmpq $0, g_ring3_smoke_kernel_rsp(%rip)
+    je 1f
+    cmpq $0x400014, 0(%rsp)
+    jne 1f
+    cmpq $0x2b, 8(%rsp)
+    jne 1f
+    movw $0x3f8, %dx
+    movb $0x33, %al
+    outb %al, %dx
+    movl %ebx, %eax
+    jmp ring3_smoke_return
+1:
     movw $0x3f8, %dx
     movb $0x33, %al
     outb %al, %dx
@@ -289,6 +301,34 @@ ISR_NOERR 45
 ISR_NOERR 46
 ISR_NOERR 47
 ISR_NOERR 96
+.global ring3_smoke_enter
+ring3_smoke_enter:
+    # Keep the caller's ABI-preserved registers on its kernel stack.
+    pushq %rbp
+    pushq %rbx
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+    movq %rsp, g_ring3_smoke_kernel_rsp(%rip)
+    pushq $0x23
+    pushq $0x401ff8
+    pushq $0x2
+    pushq $0x2b
+    pushq $0x400000
+    iretq
+
+ring3_smoke_return:
+    movq g_ring3_smoke_kernel_rsp(%rip), %rsp
+    movq $0, g_ring3_smoke_kernel_rsp(%rip)
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %rbx
+    popq %rbp
+    ret
+
 .global isr128
 isr128:
     cli
@@ -323,11 +363,13 @@ isr128:
     jne 2f
     cmpq $0x23, 152(%rbx)
     jne 2f
+    movq $1, g_ring3_smoke_frame_valid(%rip)
     movw $0x3f8, %dx
     movb $0x56, %al
     outb %al, %dx
     jmp 1f
 2:
+    movq $0, g_ring3_smoke_frame_valid(%rip)
     leaq kRing3FrameFailMsg(%rip), %rdi
     call serial_write
     movw $0x3f8, %dx
@@ -348,6 +390,11 @@ kRing3FrameFailMsg:
 
 .section .bss
 .balign 16
+g_ring3_smoke_kernel_rsp:
+    .quad 0
+.global g_ring3_smoke_frame_valid
+g_ring3_smoke_frame_valid:
+    .quad 0
 .global irq_dispatch_stacks
 irq_dispatch_stacks:
 .global irq_dispatch_stack

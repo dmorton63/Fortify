@@ -51,6 +51,7 @@ struct __attribute__((packed)) idtr {
 };
 
 static idt_entry g_idt[256] = {};
+static idt_entry g_usermode_idt[256] = {};
 static volatile uint64_t g_timer_ticks = 0;
 static uint64_t g_worker_irq0_trace_count = 0;
 static uint64_t g_irq0_return_probe_count = 0;
@@ -206,10 +207,10 @@ void io_wait(void) {
     outb(0x80, 0);
 }
 
-void set_gate(uint8_t vector, void *handler, uint16_t selector,
-              uint8_t type_attr) {
+void set_gate_in(idt_entry *table, uint8_t vector, void *handler,
+                 uint16_t selector, uint8_t type_attr) {
     uint64_t addr = reinterpret_cast<uint64_t>(handler);
-    idt_entry &entry = g_idt[vector];
+    idt_entry &entry = table[vector];
     entry.offset_low = static_cast<uint16_t>(addr & 0xFFFF);
     entry.selector = selector;
     entry.ist = 0;
@@ -217,6 +218,11 @@ void set_gate(uint8_t vector, void *handler, uint16_t selector,
     entry.offset_mid = static_cast<uint16_t>((addr >> 16) & 0xFFFF);
     entry.offset_high = static_cast<uint32_t>((addr >> 32) & 0xFFFFFFFF);
     entry.zero = 0;
+}
+
+void set_gate(uint8_t vector, void *handler, uint16_t selector,
+              uint8_t type_attr) {
+    set_gate_in(g_idt, vector, handler, selector, type_attr);
 }
 
 void serial_write_hex64(uint64_t value) {
@@ -655,20 +661,28 @@ void interrupts_load_idt_for_current_cpu(void) {
 }
 
 void interrupts_load_usermode_gates(void) {
-    for (uint8_t i = 0; i < 32; i++) {
-        set_gate(i, k_exception_stubs[i], 0x08, 0x8e);
+    // APs continue using the shared boot IDT while this CPU uses selector 0x08.
+    for (uint16_t i = 0; i < 256; i++) {
+        g_usermode_idt[i] = g_idt[i];
     }
-    set_gate(3, k_exception_stubs[3], 0x08, 0xee);
+    for (uint8_t i = 0; i < 32; i++) {
+        set_gate_in(g_usermode_idt, i, k_exception_stubs[i], 0x08, 0x8e);
+    }
+    set_gate_in(g_usermode_idt, 3, k_exception_stubs[3], 0x08, 0xee);
     for (uint8_t i = 0; i < 16; i++) {
-        set_gate(static_cast<uint8_t>(kIrqBase + i),
-                 k_irq_stubs[i], 0x08, 0x8e);
+        set_gate_in(g_usermode_idt, static_cast<uint8_t>(kIrqBase + i),
+                    k_irq_stubs[i], 0x08, 0x8e);
     }
     const uint8_t kick_vector = smp_ipi_kick_vector();
     if (kick_vector < kIrqBase || kick_vector >= (kIrqBase + 16)) {
-        set_gate(kick_vector, reinterpret_cast<void *>(isr96), 0x08, 0x8e);
+        set_gate_in(g_usermode_idt, kick_vector,
+                    reinterpret_cast<void *>(isr96), 0x08, 0x8e);
     }
-    set_gate(128, reinterpret_cast<void *>(isr128), 0x08, 0xee);
-    interrupts_load_idt_for_current_cpu();
+    set_gate_in(g_usermode_idt, 128, reinterpret_cast<void *>(isr128), 0x08, 0xee);
+    idtr table = {};
+    table.limit = sizeof(g_usermode_idt) - 1;
+    table.base = reinterpret_cast<uint64_t>(&g_usermode_idt[0]);
+    __asm__ volatile ("lidt %0" : : "m"(table) : "memory");
 }
 
 uint64_t timer_ticks(void) {
