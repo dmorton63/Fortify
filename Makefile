@@ -1,4 +1,4 @@
-.PHONY: all build-kernel build-kernel-stress limine-binaries image image-stress usb-image usb-image-stress usb-image-diagnostic test-boot-diagnostics test-mmio-mapping test-memory-memmap test-pci test-vfs test-process test-renderer test-security test-cursor run run-share run-stress clean FORCE
+.PHONY: all build-kernel build-kernel-stress limine-binaries image image-stress usb-image usb-image-stress usb-image-diagnostic test-boot-diagnostics test-mmio-mapping test-memory-memmap test-pci test-vfs test-process test-process-user-smoke test-renderer test-security test-cursor run run-share run-stress clean FORCE
 
 CLANG ?= clang++
 HOST_CXX ?= c++
@@ -359,6 +359,9 @@ test-process:
 		-fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude \
 		tests/process_test.cpp src/systems/process/process.cpp -o build/tests/process
 	@ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 build/tests/process
+
+test-process-user-smoke: image
+	@python3 tests/process_user_smoke_test.py "$(QEMU)" "$(ISO_OUT)"
 
 test-renderer:
 	@mkdir -p build/tests

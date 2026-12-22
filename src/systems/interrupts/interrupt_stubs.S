@@ -292,54 +292,59 @@ ISR_NOERR 96
 .global isr128
 isr128:
     cli
+    cld
+    PUSH_GPRS
+    movq %rsp, %rbx
+    andq $-16, %rsp
     call process_syscall_getpid
-    leaq kRing3GetPidMsg(%rip), %rdi
-    call serial_write
+    movq %rax, 112(%rbx)
     cmpq $1, %rax
     jne 3f
+    leaq kRing3GetPidMsg(%rip), %rdi
+    call serial_write
     movw $0x3f8, %dx
     movb $0x50, %al
     outb %al, %dx
     jmp 4f
 3:
+    leaq kRing3GetPidFailMsg(%rip), %rdi
+    call serial_write
     movw $0x3f8, %dx
     movb $0x3f, %al
     outb %al, %dx
 4:
-    pushq $0x23
-    pushq $0x401ff8
-    pushq $0x2
-    pushq $0x2b
-    pushq $0x400009
-    movq 0(%rsp), %rcx
-    cmpq $0x400009, %rcx
+    cmpq $0x400009, 120(%rbx)
     jne 2f
-    movq 8(%rsp), %rcx
-    cmpq $0x2b, %rcx
+    cmpq $0x2b, 128(%rbx)
     jne 2f
-    movq 16(%rsp), %rcx
-    cmpq $0x2, %rcx
+    cmpq $0x2, 136(%rbx)
     jne 2f
-    movq 24(%rsp), %rcx
-    cmpq $0x401ff8, %rcx
+    cmpq $0x401ff8, 144(%rbx)
     jne 2f
-    movq 32(%rsp), %rcx
-    cmpq $0x23, %rcx
-    jne 1f
+    cmpq $0x23, 152(%rbx)
+    jne 2f
     movw $0x3f8, %dx
     movb $0x56, %al
     outb %al, %dx
-    iretq
+    jmp 1f
 2:
+    leaq kRing3FrameFailMsg(%rip), %rdi
+    call serial_write
     movw $0x3f8, %dx
     movb $0x21, %al
     outb %al, %dx
 1:
+    movq %rbx, %rsp
+    POP_GPRS
     iretq
 
 .section .rodata
 kRing3GetPidMsg:
-    .asciz "[INFO] process: ring-3 int 0x80 getpid pass\n"
+    .asciz "[INFO] process: ring-3 int 0x80 getpid result is 1\n"
+kRing3GetPidFailMsg:
+    .asciz "[WARN] process: ring-3 int 0x80 getpid result is not 1\n"
+kRing3FrameFailMsg:
+    .asciz "[WARN] process: ring-3 int 0x80 hardware frame mismatch\n"
 
 .section .bss
 .balign 16

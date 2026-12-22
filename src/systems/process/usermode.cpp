@@ -69,6 +69,7 @@ bool map_ring3_syscall_page(void) {
     const uint64_t hhdm = vmm_hhdm_offset();
     if (hhdm == 0) return false;
     uint8_t *code = reinterpret_cast<uint8_t *>(hhdm + code_phys);
+    // getpid; compare the returned PID, then int3 on success or ud2 on failure.
     code[0] = 0x48;
     code[1] = 0xc7;
     code[2] = 0xc0;
@@ -79,10 +80,16 @@ bool map_ring3_syscall_page(void) {
     code[7] = 0xcd;
     code[8] = 0x80;
     code[9] = 0x48;
-    code[10] = 0x89;
-    code[11] = 0xc3;
-    code[12] = 0xeb;
-    code[13] = 0xfe;
+    code[10] = 0x83;
+    code[11] = 0xf8;
+    code[12] = 0x01;
+    code[13] = 0x75;
+    code[14] = 0x03;
+    code[15] = 0xcc;
+    code[16] = 0xeb;
+    code[17] = 0xfe;
+    code[18] = 0x0f;
+    code[19] = 0x0b;
     uint64_t *stack = reinterpret_cast<uint64_t *>(hhdm + stack_phys);
     for (uint64_t i = 0; i < 512; i++) stack[i] = 0;
     return true;
